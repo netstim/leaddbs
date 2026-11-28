@@ -1,7 +1,7 @@
-classdef ea_sweetspot < handle
+classdef ea_sweetspot_blob < handle
     % ROI class to plot niftis on lead dbs resultfig / 3D Matlab figures
     % example:
-    % figure; pobj.openedit=1; ea_sweetspot([spm('dir'),filesep,'toolbox',filesep,'OldSeg',filesep,'grey.nii'],pobj); a=light; axis('off','equal')
+    % figure; pobj.openedit=1; ea_sweetspot_blob([spm('dir'),filesep,'toolbox',filesep,'OldSeg',filesep,'grey.nii'],pobj); a=light; axis('off','equal')
     % A. Horn
 
     properties (SetObservable)
@@ -34,7 +34,7 @@ classdef ea_sweetspot < handle
     end
 
     methods
-        function obj=ea_sweetspot(niftiFilename,pobj) % generator function
+        function obj=ea_sweetspot_blob(niftiFilename,pobj) % generator function
             if exist('niftiFilename','var') && ~isempty(niftiFilename)
                 obj.niftiFilename=niftiFilename;
             end
@@ -282,7 +282,14 @@ end
 
 
 function ea_editroi(Hobj,evt,obj)
-    obj.controlH = ea_sweetspotcontrol(obj);
+    if isempty(obj.controlH) || ~isvalid(obj.controlH) || ...
+            (isprop(obj.controlH, 'UIFigure') && ~isgraphics(obj.controlH.UIFigure))
+        obj.controlH = ea_sweetspotcontrol(obj);
+    elseif isprop(obj.controlH, 'UIFigure')
+        figure(obj.controlH.UIFigure);
+    else
+        figure(obj.controlH);
+    end
 end
 
 
