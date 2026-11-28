@@ -362,7 +362,14 @@ function changeevent(~,event)
 end
 
 function ea_editroi(~,~,obj)
-    obj.controlH = ea_roicontrol(obj);
+    if isempty(obj.controlH) || ~isvalid(obj.controlH) || ...
+            (isprop(obj.controlH, 'UIFigure') && ~isgraphics(obj.controlH.UIFigure))
+        obj.controlH = ea_roicontrol(obj);
+    elseif isprop(obj.controlH, 'UIFigure')
+        figure(obj.controlH.UIFigure);
+    else
+        figure(obj.controlH);
+    end
 end
 
 function ea_roivisible(~,~,onoff,obj)

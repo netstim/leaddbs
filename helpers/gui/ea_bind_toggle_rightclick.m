@@ -110,8 +110,9 @@ if isempty(entries)
     return;
 end
 targetId = char(targetId);
+[lwMsg, lwId] = lastwarn;
 warnState = warning('off', 'MATLAB:structOnObject');
-cleanupWarn = onCleanup(@() warning(warnState));
+cleanupWarn = onCleanup(@() restoreWarningState(warnState, lwMsg, lwId));
 for k = 1:numel(entries)
     toggleH = entries{k}{1};
     if isgraphics(toggleH)
@@ -119,12 +120,19 @@ for k = 1:numel(entries)
         if ~isempty(tc)
             vm = struct(tc).ViewModel;
             if ~isempty(vm) && strcmp(char(vm.Id), targetId)
+                clear cleanupWarn
                 invokeCallback(entries{k}{2}, toggleH, []);
                 return;
             end
         end
     end
 end
+end
+
+
+function restoreWarningState(warnState, lwMsg, lwId)
+warning(warnState);
+lastwarn(lwMsg, lwId);
 end
 
 
