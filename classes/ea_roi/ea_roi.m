@@ -57,10 +57,10 @@ classdef ea_roi < handle
         end
 
         function bindcontextmenus(rois,resultfig)
-            % Bind atlas toolbar right clicks in one Java lookup. findjobj
-            % flushes the renderer on every call, which is costly when a
-            % detailed atlas is still being assembled.
-            if ~isMatlabVer('<',[25,1]) || ~strcmp(resultfig.Visible,'on')
+            % Bind atlas toolbar right clicks in one lookup. On Java figures,
+            % findjobj flushes the renderer on every call, which is costly
+            % when a detailed atlas is still being assembled.
+            if ~strcmp(resultfig.Visible,'on')
                 return
             end
             candidates = {};
@@ -72,6 +72,16 @@ classdef ea_roi < handle
                 end
             end
             if isempty(candidates)
+                return
+            end
+
+            if ~isMatlabVer('<',[25,1])
+                for r = 1:numel(candidates)
+                    obj = candidates{r};
+                    if ea_bind_toggle_rightclick(resultfig, obj.toggleH, {@ea_editroi, obj})
+                        obj.contextToggleH = obj.toggleH;
+                    end
+                end
                 return
             end
 
@@ -279,12 +289,10 @@ classdef ea_roi < handle
 
             if ~isempty(obj.plotFigureH)
                 if strcmp(obj.plotFigureH.Visible,'on') % only make GUI functioning if figure is visible.
-                    if bindJava && isMatlabVer('<', [25,1]) && ~isequal(obj.contextToggleH,obj.toggleH)
-                        % Get the underlying java object using findobj
-                        jtoggle = findjobj(obj.toggleH);
-                        % Specify a callback to be triggered on any mouse release event
-                        set(jtoggle, 'MouseReleasedCallback', {@rightcallback,obj})
-                        obj.contextToggleH = obj.toggleH;
+                    if bindJava && ~isequal(obj.contextToggleH,obj.toggleH)
+                        if ea_bind_toggle_rightclick(obj.plotFigureH, obj.toggleH, {@ea_editroi, obj})
+                            obj.contextToggleH = obj.toggleH;
+                        end
                     end
                 end
                 setappdata(obj.plotFigureH, 'addht', obj.htH);

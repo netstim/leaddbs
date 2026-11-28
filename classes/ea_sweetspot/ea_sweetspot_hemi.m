@@ -110,13 +110,10 @@ classdef ea_sweetspot_hemi < handle
             set(0,'CurrentFigure',obj.plotFigureH);
             obj.patchH=patch;
 
-            obj.toggleH=uitoggletool;
-            % Get the underlying java object using findobj
-            jtoggle = findjobj(obj.toggleH);
-            % Specify a callback to be triggered on any mouse release event
-            set(jtoggle, 'MouseReleasedCallback', {@rightcallback,obj})
-
+            obj.toggleH=uitoggletool(obj.htH);
             update_sweetspot(obj);
+            % Bind right-click callback to open sweetspot control
+            ea_bind_toggle_rightclick(obj.plotFigureH, obj.toggleH, {@ea_editroi, obj});
 
             addlistener(obj, 'visible', 'PostSet', @obj.changeevent);
             addlistener(obj, 'color', 'PostSet', @obj.changeevent);
@@ -280,13 +277,6 @@ function colorconts(obj)
                 end
             end
         end
-    end
-end
-
-
-function rightcallback(src, evnt, obj)
-    if evnt.getButton() == 3
-        ea_editroi(src,evnt,obj)
     end
 end
 
