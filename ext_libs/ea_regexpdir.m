@@ -17,8 +17,32 @@ if startsWith(expstr, '^')
     end
 end
 
-clear regexpdir
-list = regexpdir(rootdir, expstr, recursive);
+if ~recursive
+    rootdir = char(rootdir);
+    if ~isempty(rootdir) && rootdir(end) ~= filesep
+        rootdir = [rootdir, filesep];
+    end
+    d = dir(rootdir);
+    d(ismember({d.name}, {'.', '..'})) = [];
+    d = [d([d.isdir]); d(~[d.isdir])];
+    if isempty(d)
+        list = {};
+    else
+        candNames = {d.name}';
+        isDirMask = [d.isdir]';
+        if any(isDirMask)
+            candNames(isDirMask) = append(candNames(isDirMask), filesep);
+        end
+        matched = ~cellfun('isempty', regexpi(candNames, expstr, 'once'));
+        if any(matched)
+            list = append(rootdir, candNames(matched));
+        else
+            list = {};
+        end
+    end
+else
+    list = regexpdir(rootdir, expstr, recursive);
+end
 
 switch type
     case {'f', 'file'}

@@ -10,8 +10,8 @@ if ~exist('prefs','var')
     prefs = [];
 end
 
-python_envs = ea_regexpdir(fullfile(ea_getearoot, 'classes', 'conda_utils', 'environments'), '.*\.yml', 0, 'f');
-[~, python_envs] = fileparts(python_envs);
+ymlFiles = dir(fullfile(ea_getearoot, 'classes', 'conda_utils', 'environments', '*.yml'));
+[~, python_envs] = fileparts({ymlFiles.name}');
 
 menuItems = {'Redownload data files'
              'Install development version of LeadDBS'
