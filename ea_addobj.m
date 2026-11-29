@@ -420,7 +420,12 @@ storeinfigure(resultfig,addht,addbutn,addobjr,obj,fina,'tract',fib_copy,ft,optio
 
 function objlabel = addlabel(location, label, addht)
 set(0, 'CurrentFigure', addht.Parent);
-toggle = findobj(addht.Children, 'Type', 'uitoggletool', 'Tag', 'Labels');
+toggle = findobj(addht.Children, 'flat', 'Type', 'uitoggletool', 'Tag', 'Labels');
+if isempty(toggle)
+    toggle = uitoggletool(addht, 'CData', ea_get_icn('labels'), ...
+        'Tag', 'Labels', 'TooltipString', 'Labels', 'State', 'off');
+    addht.Children = [setdiff(addht.Children, toggle, 'stable'); toggle];
+end
 objlabel = text(double(location(1)),double(location(2)),double(location(3)),...
     ea_underscore2space(label),...
     'Tag', label,...
@@ -431,11 +436,11 @@ objlabel = text(double(location(1)),double(location(2)),double(location(3)),...
     'Color', 'w', ...
     'Visible', toggle.State);
 if isempty(toggle.OffCallback)
-    toggle.OffCallback = {@atlabelsvisible; {}; 'off'};
+    toggle.OffCallback = {@atlabelsvisible; gobjects(0, 1); 'off'};
 end
 toggle.OffCallback{2} = [reshape(toggle.OffCallback{2}, [], 1); objlabel];
 if isempty(toggle.OnCallback)
-    toggle.OnCallback = {@atlabelsvisible; {}; 'on'};
+    toggle.OnCallback = {@atlabelsvisible; gobjects(0, 1); 'on'};
 end
 toggle.OnCallback{2} = [reshape(toggle.OnCallback{2}, [], 1); objlabel];
 setappdata(addht.Parent, 'addht', addht);
@@ -554,16 +559,18 @@ end
 
 
 function atlabelsvisible(hobj,~,obj,onoff)
-labelInd = arrayfun(@(x) isa(x, 'matlab.graphics.primitive.Text'), obj);
-if isempty(hobj)
+labelInd = arrayfun(@(x) isa(x, 'matlab.graphics.primitive.Text') && isvalid(x), obj);
+if isempty(hobj) || strcmp(onoff, 'off')
     arrayfun(@(label) set(label,'Visible',onoff), obj(labelInd));
 else
-    toggleState = flip(arrayfun(@(t) t.State, hobj.Parent.Children(1:end-2)));
-
-    if strcmp(onoff, 'on')
-        arrayfun(@(label, state) set(label,'Visible',state), obj(labelInd), toggleState);
-    else
-        arrayfun(@(label) set(label,'Visible',onoff), obj(labelInd));
+    roiToggles = flip(findobj(hobj.Parent.Children, 'flat', 'Type', 'uitoggletool', '-not', 'Tag', 'Labels'));
+    validLabels = obj(labelInd);
+    for k = 1:numel(validLabels)
+        vis = 'on';
+        if k <= numel(roiToggles) && isgraphics(roiToggles(k))
+            vis = char(roiToggles(k).State);
+        end
+        set(validLabels(k), 'Visible', vis);
     end
 end
 

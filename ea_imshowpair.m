@@ -27,10 +27,7 @@ elseif nargin >= 3
     figtit = strjoin(cellstr(strvcat({options.subj.subjId, title}))', ', ');
 end
 
-isp=figure('color','k','Name',figtit,'NumberTitle','off','MenuBar','none','DockControls','off','ToolBar','none');
-
-% bind drag-drop event
-ea_bind_dragndrop(isp, @DropFcn, @DropFcn);
+isp=ea_isolated_figure('color','k','Name',figtit,'NumberTitle','off','MenuBar','none','DockControls','off','ToolBar','none');
 
 isp.WindowState = 'maximized';
 
@@ -157,6 +154,9 @@ set(gcf,'WindowButtonUpFcn', @mouseRelease)
 set(gcf,'ResizeFcn', @figureResized)
 set(gcf,'WindowButtonMotionFcn', @ButtonMotionCallback)
 set(gcf,'KeyPressFcn', @KeyPressCallback);
+
+% Bind drag-and-drop event after figure and UI controls are initialized
+ea_bind_dragndrop(isp, @DropFcn, @DropFcn);
 
 
 % -=< Figure resize callback function >=-

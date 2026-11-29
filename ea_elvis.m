@@ -23,16 +23,12 @@ end
 
 titlePrefix = erase(options.patientname, 'sub-');
 
-resultfig=figure('name', [titlePrefix,': Electrode-Scene'],...
+resultfig=ea_isolated_figure('name', [titlePrefix,': Electrode-Scene'],...
     'color', 'k', 'numbertitle', 'off',...
     'CloseRequestFcn', @closesatellites, 'visible', options.d3.verbose,...
     'KeyPressFcn', @ea_keypress, 'KeyReleaseFcn', @ea_keyrelease);
 
 setappdata(resultfig,'options',options);
-
-ea_bind_dragndrop(resultfig, ...
-    @(obj,evt) DropFcn(obj,evt,resultfig), ...
-    @(obj,evt) DropFcn(obj,evt,resultfig));
 
 set(resultfig,'toolbar','none');
 ssz=get(0,'Screensize');
@@ -596,6 +592,10 @@ ea_figmenu(resultfig,'add');
 ax = findobj(resultfig.Children,'Type','axes');
 set(findobj(ax.Children,'Type','surface'),'HitTest','off');
 ea_mouse_camera(resultfig);
+
+ea_bind_dragndrop(resultfig, ...
+    @(obj,evt) DropFcn(obj,evt,resultfig), ...
+    @(obj,evt) DropFcn(obj,evt,resultfig));
 
 
 function ea_launch_setlighting(resultfig)
