@@ -150,8 +150,6 @@ classdef ea_trajectory < handle
             switch obj.options.leadprod
                 case {'dbs','group'}
                     obj.toggledefault='macro';
-                case 'or'
-                    obj.toggledefault='planning';
             end
 
             if isempty(obj.elmodel)

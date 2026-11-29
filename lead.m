@@ -114,10 +114,6 @@ if nargin == 4
                 load('ea_napper.mat');
                 sound(A,fs);
             end
-        case {'or', '-o', 'o'}
-            lead_or;
-            delete(handles.leadfigure)
-            return
         case {'anatomy', '-a', 'a'}
             lead_anatomy;
             delete(handles.leadfigure)

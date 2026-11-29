@@ -9,7 +9,7 @@ ids = {'lead_dbs','lead_connectome','lead_anatomy','lead_mapper','lead_group'};
 accs = {'D','C','T','M','G'};
 
 if prefs.env.dev
-    apps = [apps, 'Lead Group Connectome','Lead OR','Lead Predict'];
-    ids = [ids, 'lead_group_connectome','lead_or','lead_predict'];
-    accs = [accs, 'K','O','I'];
+    apps = [apps, 'Lead Group Connectome','Lead Predict'];
+    ids = [ids, 'lead_group_connectome','lead_predict'];
+    accs = [accs, 'K','I'];
 end

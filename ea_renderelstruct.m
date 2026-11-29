@@ -39,7 +39,7 @@ for side=elSide
     try
         pobj = ea_load_electrode(popts.subj.recon.recon, side);
         pobj.hasPlanning = 1;
-        pobj.showPlanning = strcmp(options.leadprod,'or');
+        pobj.showPlanning = false;
     end
     pobj.pt = pt;
     pobj.options = popts;

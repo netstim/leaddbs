@@ -75,11 +75,6 @@ try
                 pos=[sz(3)-50-2 sz(4)-50-2 50 50];
                 onfigtit='Lead Predict (busy...)';
                 offfigtit='Lead Predict';
-            case 'or'
-                sz=get(fighandle,'Position');
-                pos=[sz(3)-50-2 sz(4)-50-2 50 50];
-                onfigtit='Lead OR (busy...)';
-                offfigtit='Lead OR';
             case 'acpc'
                 sz=get(fighandle,'Position');
                 pos=[sz(3)-50-2 sz(4)-50-2 50 50];
