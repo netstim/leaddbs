@@ -134,7 +134,7 @@ end
 
 showhelptext(callingfunction, helptext);
 
-FigPos = get(gcf,'Position');
+FigPos = get(isp,'Position');
 BtnStPnt = uint16(FigPos(3)-210)+1;
 if BtnStPnt < 360
     BtnStPnt = 360;
@@ -143,17 +143,16 @@ VAxBtn_Pos = [490 20 15 20];
 VSgBtn_Pos = [510 20 15 20];
 VCrBtn_Pos = [530 20 15 20];
 
-uicontrol('Style', 'pushbutton','Position', VAxBtn_Pos,'String','A', 'FontSize', BtnSz, 'Callback' , @AxialView);
-uicontrol('Style', 'pushbutton','Position', VSgBtn_Pos,'String','S', 'FontSize', BtnSz, 'Callback' , @SagittalView);
-uicontrol('Style', 'pushbutton','Position', VCrBtn_Pos,'String','C', 'FontSize', BtnSz, 'Callback' , @CoronalView);
+uicontrol('Parent', isp, 'Style', 'pushbutton','Position', VAxBtn_Pos,'String','A', 'FontSize', BtnSz, 'Callback' , @AxialView);
+uicontrol('Parent', isp, 'Style', 'pushbutton','Position', VSgBtn_Pos,'String','S', 'FontSize', BtnSz, 'Callback' , @SagittalView);
+uicontrol('Parent', isp, 'Style', 'pushbutton','Position', VCrBtn_Pos,'String','C', 'FontSize', BtnSz, 'Callback' , @CoronalView);
 
-set (gcf, 'WindowScrollWheelFcn', @mouseScroll);
-set (gcf, 'ButtonDownFcn', @mouseClick);
-set(ImHndl,'ButtonDownFcn', @mouseClick);
-set(gcf,'WindowButtonUpFcn', @mouseRelease)
-set(gcf,'ResizeFcn', @figureResized)
-set(gcf,'WindowButtonMotionFcn', @ButtonMotionCallback)
-set(gcf,'KeyPressFcn', @KeyPressCallback);
+set(isp, 'WindowScrollWheelFcn', @mouseScroll);
+set(ImHndl, 'ButtonDownFcn', @mouseClick);
+set(isp, 'WindowButtonUpFcn', @mouseRelease);
+set(isp, 'ResizeFcn', @figureResized);
+set(isp, 'WindowButtonMotionFcn', @ButtonMotionCallback);
+set(isp, 'WindowKeyPressFcn', @KeyPressCallback);
 
 % Bind drag-and-drop event after figure and UI controls are initialized
 ea_bind_dragndrop(isp, @DropFcn, @DropFcn);
@@ -161,7 +160,7 @@ ea_bind_dragndrop(isp, @DropFcn, @DropFcn);
 
 % -=< Figure resize callback function >=-
     function figureResized(object, eventdata)
-        FigPos = get(gcf,'Position');
+        FigPos = get(isp,'Position');
         BtnStPnt = uint16(FigPos(3)-210)+1;
         if BtnStPnt < 360
             BtnStPnt = 360;
@@ -182,18 +181,22 @@ ea_bind_dragndrop(isp, @DropFcn, @DropFcn);
 
 % -=< Mouse button released callback function >=-
     function mouseRelease (object,eventdata)
-        set(gcbf, 'WindowButtonMotionFcn', '')
-        H = get(object,'UserData');
+        set(isp, 'WindowButtonMotionFcn', '')
+        H = get(isp,'UserData');
         if (isempty(H)) % presumed RIGHT CLICK
             % do nothing
         else % presumed LEFT CLICK
             f1 = H(1); a1 = H(2); a2 = H(3);
-            set(a1, 'Color',get(a2,'Color'));
-            set(f1, ...
-                'UserData',[], ...
-                'Pointer','arrow', ...
-                'CurrentAxes',a1);
-            if ~strcmp(get(f1,'SelectionType'),'alt')
+            if ishghandle(a1) && ishghandle(a2)
+                set(a1, 'Color',get(a2,'Color'));
+            end
+            if ishghandle(f1)
+                set(f1, ...
+                    'UserData',[], ...
+                    'Pointer','arrow', ...
+                    'CurrentAxes',a1);
+            end
+            if ~strcmp(get(isp,'SelectionType'),'alt') && ishghandle(a2)
                 delete(a2);
             end
         end
@@ -201,23 +204,30 @@ ea_bind_dragndrop(isp, @DropFcn, @DropFcn);
 
 % -=< Mouse click callback function >=-
     function mouseClick (object, eventdata)
-        MouseStat = get(gcbf, 'SelectionType');
-        if (MouseStat(1) == 'a')        %   RIGHT CLICK
+        MouseStat = get(isp, 'SelectionType');
+        if ~isempty(MouseStat) && (MouseStat(1) == 'a') % RIGHT CLICK
             InitialCoord = get(0,'PointerLocation');
-            %             set(gcf, 'WindowButtonMotionFcn', @WinLevAdj);
+            %             set(isp, 'WindowButtonMotionFcn', @WinLevAdj);
         else    % assumed LEFT CLICK
-            i1 = object;
-            a1 = get(i1,'Parent');
-            f1 = get(a1,'Parent');
+            f1 = isp;
+            a1 = hdl_im;
+            if ~ishghandle(f1) || ~ishghandle(a1)
+                return;
+            end
+
+            prevH = get(f1, 'UserData');
+            if numel(prevH) >= 3 && ishghandle(prevH(3))
+                delete(prevH(3));
+            end
 
             a2 = copyobj(a1,f1, 'legacy');
             % helptext is also copied, we delete it here so it is not
-            % duplicated when when magnifying
+            % duplicated when magnifying
             delete(findall(a2,'Type','text'));
 
-            i2 = get(a2,'Children');
-            try
-                i2=i2(2);
+            i2 = findall(a2,'Type','image');
+            if ~isempty(i2)
+                i2 = i2(1);
             end
 
             set(f1, ...
@@ -227,8 +237,10 @@ ea_bind_dragndrop(isp, @DropFcn, @DropFcn);
             set(a2, ...
                 'UserData',[1,magnFactor], ...  %magnification, frame size
                 'Color',get(a1,'Color'), ...
-                'Box','on');
-            set(i2,'CData',Img(XImage,YImage,S,2));
+                'Box','on', ...
+                'HitTest','off', ...
+                'PickableParts','none');
+            set(i2,'CData',Img(XImage,YImage,S,2),'HitTest','off','PickableParts','none');
             set(f1,'WindowButtonMotionFcn', @ButtonMotionCallback)
             ButtonMotionCallback(f1);
 
@@ -236,9 +248,12 @@ ea_bind_dragndrop(isp, @DropFcn, @DropFcn);
     end
 
     function ButtonMotionCallback(object,eventdata)
-        H = get(object,'UserData');
+        H = get(isp,'UserData');
         if ~isempty(H)
             f1 = H(1); a1 = H(2); a2 = H(3);
+            if ~ishghandle(a1) || ~ishghandle(a2)
+                return;
+            end
             a2_param = get(a2,'UserData');
             f_pos = get(f1,'Position');
             a1_pos = get(a1,'Position');
@@ -263,24 +278,26 @@ ea_bind_dragndrop(isp, @DropFcn, @DropFcn);
     end
 
     function KeyPressCallback(object,eventdata)
-        H = get(gcf,'UserData');
+        set(0, 'CurrentFigure', isp);
+        H = get(isp,'UserData');
 
-        if ~isempty(H)
-            f1 = H(1); a1 = H(2); a2 = H(3);
-            if (strcmp(get(f1,'CurrentCharacter'),'<') || strcmp(get(f1,'CurrentCharacter'),','))
-                magnFactor = magnFactor/1.2;
-            elseif (strcmp(get(f1,'CurrentCharacter'),'>') || strcmp(get(f1,'CurrentCharacter'),'.'))
-                magnFactor = magnFactor*1.2;
-            end
-            set(a2,'UserData',[1, magnFactor]);
+        if ismember(eventdata.Character, {'<', ','}) || strcmp(eventdata.Key, 'comma')
+            magnFactor = magnFactor/1.2;
+        elseif ismember(eventdata.Character, {'>', '.'}) || strcmp(eventdata.Key, 'period')
+            magnFactor = magnFactor*1.2;
         end
+        if ~isempty(H) && numel(H) >= 3 && ishghandle(H(3))
+            set(H(3),'UserData',[1, magnFactor]);
+        end
+
+        keyDigit = erase(eventdata.Key, 'numpad');
 
         if (strcmp(eventdata.Key,'leftarrow') || strcmp(eventdata.Key,'downarrow'))
             ev = []; ev.VerticalScrollCount = -1;
-            mouseScroll (gcf, ev);
+            mouseScroll (isp, ev);
         elseif (strcmp(eventdata.Key,'rightarrow') || strcmp(eventdata.Key,'uparrow'))
             ev = []; ev.VerticalScrollCount = 1;
-            mouseScroll (gcf, ev);
+            mouseScroll (isp, ev);
         elseif (strcmpi(eventdata.Key,'c'))
             CoronalView([]);
         elseif (strcmpi(eventdata.Key,'a'))
@@ -289,8 +306,8 @@ ea_bind_dragndrop(isp, @DropFcn, @DropFcn);
             SagittalView([]);
         elseif (strcmpi(eventdata.Key,'P') && strcmp(callingfunction,'normalization dbs'))
             SwitchPostop;
-        elseif ~isnan(str2double(eventdata.Character))
-            SwitchModality(eventdata.Key,eventdata.Modifier)
+        elseif ismember(keyDigit, {'0','1','2','3','4','5','6','7','8','9'})
+            SwitchModality(keyDigit, eventdata.Modifier)
         elseif (strcmpi(eventdata.Key,'x'))
             if MainImage(1)==1
                 MainImage=wiresIX;
@@ -309,23 +326,30 @@ ea_bind_dragndrop(isp, @DropFcn, @DropFcn);
                     SagittalView([]);
             end
         end
-        ButtonMotionCallback(gcf);
+        ButtonMotionCallback(isp);
     end
 
     function SwitchModality(numkey,Mod)
         if ~contains(callingfunction,'normalization') % this on
             return
         end
-        ea_busyaction('on',gcf,'normcheck');
+        ea_busyaction('on',isp,'normcheck');
         PostOpView = 0;
         PostOpLoaded = {''};
-        if strcmp(Mod,'alt') % load templates
+        if ismember('alt', Mod) % load templates
             SwitchTemplateMod(numkey)
         elseif isempty(Mod)
             anchor = SwitchPatientMod(numkey);
             SwitchTemplateMod(anchor)
         end
-        ea_busyaction('off',gcf,'normcheck');
+        H = get(isp, 'UserData');
+        if numel(H) >= 3 && ishghandle(H(3))
+            i2 = findall(H(3), 'Type', 'image');
+            if ~isempty(i2)
+                set(i2(1), 'CData', Img(XImage,YImage,S,2));
+            end
+        end
+        ea_busyaction('off',isp,'normcheck');
     end
 
     function SwitchPostop(update)
@@ -339,7 +363,7 @@ ea_bind_dragndrop(isp, @DropFcn, @DropFcn);
             end
         end
 
-        ea_busyaction('on',gcf,'normcheck');
+        ea_busyaction('on',isp,'normcheck');
 
         switch options.subj.postopModality
             case 'MRI'
@@ -405,26 +429,18 @@ ea_bind_dragndrop(isp, @DropFcn, @DropFcn);
 
         PostOpView=1;
 
-        if ~MainImage==wiresIX
-            set(1,'cdata',squeeze(Img(XImage,YImage,S,MainImage)))
-        else
-            try
-                set(ImHndl,'cdata',squeeze(Img(XImage,YImage,S,MainImage)))
-            catch
-                keyboard
-            end
-        end
+        set(ImHndl,'cdata',squeeze(Img(XImage,YImage,S,MainImage)))
 
         SwitchTemplateMod('2') % set to T2 if available.
 
         switch options.subj.postopModality
             case 'MRI'
-                set(gcf, 'Name', regexprep(get(gcf, 'Name'),'(?<=& ).*', 'Postoperative MRI'));
+                set(isp, 'Name', regexprep(get(isp, 'Name'),'(?<=& ).*', 'Postoperative MRI'));
             case 'CT'
-                set(gcf, 'Name', regexprep(get(gcf, 'Name'),'(?<=& ).*', 'Postoperative (tonemapped) CT'));
+                set(isp, 'Name', regexprep(get(isp, 'Name'),'(?<=& ).*', 'Postoperative (tonemapped) CT'));
         end
 
-        ea_busyaction('off',gcf,'normcheck');
+        ea_busyaction('off',isp,'normcheck');
     end
 
     function SwitchTemplateMod(numkey)
@@ -436,7 +452,7 @@ ea_bind_dragndrop(isp, @DropFcn, @DropFcn);
 
         spacedef = ea_getspacedef;
         if numkey > length(spacedef.templates)
-            ea_busyaction('off',gcf,'normcheck');
+            ea_busyaction('off',isp,'normcheck');
             return
         elseif (numkey==0 || numkey==length(spacedef.templates)) && spacedef.hasfa
             % When "0" is pressed, choose FA as the backdrop template
@@ -460,7 +476,7 @@ ea_bind_dragndrop(isp, @DropFcn, @DropFcn);
                 Img = ImgO;
         end
 
-        set(gcf, 'Name', regexprep(get(gcf, 'Name'),'(?<=MNI )\w+', upper(template)));
+        set(isp, 'Name', regexprep(get(isp, 'Name'),'(?<=MNI )\w+', upper(template)));
     end
 
     function anchor = SwitchPatientMod(numkey)
@@ -477,14 +493,14 @@ ea_bind_dragndrop(isp, @DropFcn, @DropFcn);
         preopCoregImages = struct2cell(options.subj.coreg.anat.preop);
 
         if numkey>length(preopCoregImages)
-            ea_busyaction('off',gcf,'normcheck');
+            ea_busyaction('off',isp,'normcheck');
             anchor = [];
             return;
         elseif numkey==0
             if exist([options.root,options.patientname,filesep,'gl',options.prefs.fa2anat],'file')
                 pt = ea_load_nii([options.root,options.patientname,filesep,'gl',options.prefs.fa2anat]);
             else
-                ea_busyaction('off',gcf,'normcheck');
+                ea_busyaction('off',isp,'normcheck');
                 return
             end
         elseif numkey==1
@@ -535,7 +551,7 @@ ea_bind_dragndrop(isp, @DropFcn, @DropFcn);
         set(ImHndl,'cdata',squeeze(Img(XImage,YImage,S,MainImage)))
 
         modality = ea_getmodality(pt.fname);
-        set(gcf, 'Name', regexprep(get(gcf, 'Name'),'(?<=& ).*', ['Preoperative MRI (',modality,')']));
+        set(isp, 'Name', regexprep(get(isp, 'Name'),'(?<=& ).*', ['Preoperative MRI (',modality,')']));
     end
 
     % DragnDrop callback function
@@ -554,6 +570,7 @@ ea_bind_dragndrop(isp, @DropFcn, @DropFcn);
 
 % -=< Axial view callback function >=-
     function AxialView(object,eventdata)
+        set(0, 'CurrentFigure', isp);
         if View == 'S'
             S_s = S;
         elseif View == 'C'
@@ -563,8 +580,11 @@ ea_bind_dragndrop(isp, @DropFcn, @DropFcn);
         Img = ImgO;
         S = S_a;
         sno = sno_a;
-        cla(hdl_im);
-        hdl_im = axes('position',[0,0,1,1]);
+        if ishghandle(hdl_im)
+            delete(hdl_im);
+        end
+        hdl_im = axes('Parent', isp, 'Position',[0,0,1,1]);
+        uistack(hdl_im, 'bottom');
 
         if ~ImgZ
             XImage=ImgZax{1};
@@ -592,6 +612,7 @@ ea_bind_dragndrop(isp, @DropFcn, @DropFcn);
 
 % -=< Sagittal view callback function >=-
     function SagittalView(object,eventdata)
+        set(0, 'CurrentFigure', isp);
         if View == 'A'
             S_a = S;
         elseif View == 'C'
@@ -610,8 +631,11 @@ ea_bind_dragndrop(isp, @DropFcn, @DropFcn);
         Img = flip(permute(ImgO, [3 2 1 4]),1);   % Sagittal view image;
         S = S_s;
         sno = sno_s;
-        cla(hdl_im);
-        hdl_im = axes('position',[0,0,1,1]);
+        if ishghandle(hdl_im)
+            delete(hdl_im);
+        end
+        hdl_im = axes('Parent', isp, 'Position',[0,0,1,1]);
+        uistack(hdl_im, 'bottom');
 
         try % image toolbox
             ImHndl=imshow(squeeze(Img(XImage,YImage,S,1)), [Rmin Rmax]);
@@ -632,6 +656,7 @@ ea_bind_dragndrop(isp, @DropFcn, @DropFcn);
 
 % -=< Coronal view callback function >=-
     function CoronalView(object,eventdata)
+        set(0, 'CurrentFigure', isp);
         if View == 'A'
             S_a = S;
         elseif View == 'S'
@@ -650,8 +675,11 @@ ea_bind_dragndrop(isp, @DropFcn, @DropFcn);
         Img = flip(permute(ImgO, [3 1 2 4]),1);   % Coronal view image;
         S = S_c;
         sno = sno_c;
-        cla(hdl_im);
-        hdl_im = axes('position',[0,0,1,1]);
+        if ishghandle(hdl_im)
+            delete(hdl_im);
+        end
+        hdl_im = axes('Parent', isp, 'Position',[0,0,1,1]);
+        uistack(hdl_im, 'bottom');
 
         try % image toolbox
             ImHndl=imshow(squeeze(Img(XImage,YImage,S,1)), [Rmin Rmax]);
@@ -679,19 +707,19 @@ function showhelptext(callingfunction, helptext)
                 text(5,5,{'Click to show reference image','Use </> to decrease/increase box size while clicking','Arrow keys / Mouse wheel: Scroll through image','',...
                     '1,2,...: Show preoperative acquisitions [FA=0]','Alt+1,2,...: Switch between available templates [FA=0]','P: Show postoperative acquisitions','',...
                     'Z: Zoom in/out','X: Hybrid view on/off','A: Axial view','C: Coronal view','S: Saggital view',},...
-                    'Color','w','HorizontalAlignment','left','VerticalAlignment','top');
+                    'Color','w','HorizontalAlignment','left','VerticalAlignment','top','HitTest','off','PickableParts','none');
             case 'normalization connectome'
                 text(5,5,{'Click to show reference image','Use </> to decrease/increase box size while clicking','Arrow keys / Mouse wheel: Scroll through image','',...
                     '1,2,...: Show preoperative acquisitions [FA=0]','Alt+1,2,...: Switch between available templates [FA=0]','',...
                     'Z: Zoom in/out','X: Hybrid view on/off','A: Axial view','C: Coronal view','S: Saggital view',},...
-                    'Color','w','HorizontalAlignment','left','VerticalAlignment','top');
+                    'Color','w','HorizontalAlignment','left','VerticalAlignment','top','HitTest','off','PickableParts','none');
             otherwise
                 text(5,5,{'Click to show reference image','Use </> to decrease/increase box size while clicking','Arrow keys / Mouse wheel: Scroll through image','',...
                     'Z: Zoom in/out','X: Hybrid view on/off','A: Axial view','C: Coronal view','S: Saggital view'},...
-                    'Color','w','HorizontalAlignment','left','VerticalAlignment','top');
+                    'Color','w','HorizontalAlignment','left','VerticalAlignment','top','HitTest','off','PickableParts','none');
         end
     else
-        text(5, 5, helptext, 'Color', 'w', 'HorizontalAlignment', 'left', 'VerticalAlignment', 'top');
+        text(5, 5, helptext, 'Color', 'w', 'HorizontalAlignment', 'left', 'VerticalAlignment', 'top', 'HitTest', 'off', 'PickableParts', 'none');
     end
 end
 
