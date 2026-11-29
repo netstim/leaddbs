@@ -26,7 +26,7 @@ titlePrefix = erase(options.patientname, 'sub-');
 resultfig=ea_isolated_figure('name', [titlePrefix,': Electrode-Scene'],...
     'color', 'k', 'numbertitle', 'off',...
     'CloseRequestFcn', @closesatellites, 'visible', options.d3.verbose,...
-    'KeyPressFcn', @ea_keypress, 'KeyReleaseFcn', @ea_keyrelease);
+    'WindowKeyPressFcn', @ea_keypress, 'WindowKeyReleaseFcn', @ea_keyrelease);
 
 setappdata(resultfig,'options',options);
 
@@ -835,9 +835,10 @@ set(atls, 'Visible', 'off');
 
 function ctxelvisible(hobj,ev,atls,pt,side,onoff,options)
 
-if(getappdata(gcf,'altpressed'))
+resultfig = hobj.Parent.Parent;
+if(getappdata(resultfig,'altpressed'))
 
-    eltog=getappdata(hobj.Parent.Parent,'eltog');
+    eltog=getappdata(resultfig,'eltog');
     set(eltog,'State',onoff);
     for el=1:length(atls)
         for iside=1:length(options.sides)
@@ -925,9 +926,9 @@ if ~isempty(mercontrolfig) && isvalid(mercontrolfig)
     elseif any(strcmpi(event.Key, {'uparrow','leftarrow','downarrow','rightarrow'}))
         d = 1;  % Default step size
         if ~isempty(event.Modifier)
-            if ismember(event.Modifier, 'shift')
+            if ismember('shift', event.Modifier)
                 d = 2;  % Large step size
-            elseif ismember(event.Modifier, 'alt')
+            elseif ismember('alt', event.Modifier)
                 d = 3;  % Small step size
             end
         end

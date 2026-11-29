@@ -20,7 +20,7 @@ setappdata(mcfig,'c_lims',[1800,2800]);
 setappdata(mcfig,'selectrode',0);
 setappdata(mcfig,'planecset',0);
 
-set(mcfig,'KeyPressFcn',@ea_keystr);
+set(mcfig,'WindowKeyPressFcn',@ea_keystr);
 set(mcfig, 'BusyAction','cancel', 'Interruptible','off');
 setappdata(mcfig,'patientname',patientname);
 %setappdata(mcfig,'trajectory',trajectory);
