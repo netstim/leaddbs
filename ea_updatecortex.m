@@ -30,12 +30,12 @@ for s = sides
         annot(s).adat(colorindex,:) = alpha;
     end
 
-    labelsoff = setdiff(1:length(annot(s).colortable.table),cell2mat(labelidx));
+    labelsoff = setdiff(1:size(annot(s).colortable.table, 1), cell2mat(labelidx));
     invisidx = arrayfun(@(x) find(annot(s).label==annot(s).colortable.table(x,5)),labelsoff,'uni',0);
 
     % remove unlabeled
     unl = annot(s).cdat==0.65;
-    invisidx{1} = find(unl(:,1));
+    invisidx{end+1} = find(unl(:,1));
 
     for i=1:length(invisidx)
         %annot(s).cdat(invisidx{i},:) = repmat(annot(s).colortable.table(i,1:3)/256,[length(colorindex),1]);
