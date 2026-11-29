@@ -285,8 +285,7 @@ end
 		these_figs = findobj('Type','figure','Menubar','figure');
 		for i = length(these_figs):-1:1
 			try
-				java_frame = ea_getJavaFrame(handle(these_figs(i)));
-				java_frame.setMaximized(true)
+				set(these_figs(i), 'WindowState', 'maximized');
 			catch
 			end
 		end
@@ -300,8 +299,7 @@ end
 		these_figs = findobj('Type','figure','Menubar','figure');
 		for i = length(these_figs):-1:1
 			try
-				java_frame = ea_getJavaFrame(handle(these_figs(i)));
-				java_frame.setMaximized(false)
+				set(these_figs(i), 'WindowState', 'normal');
 			catch
 			end
 		end

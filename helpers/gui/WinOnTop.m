@@ -54,9 +54,9 @@ assert(...
        );
 
 assert(...
-            strcmp('normal',get(figureHandle,'WindowStyle')),...
+            ismember(get(figureHandle,'WindowStyle'), {'normal','alwaysontop'}),...
             'WinOnTop:FigWrongWindowStyle',...
-            '%s','WindowStyle Must be Normal'...
+            '%s','WindowStyle Must be Normal or AlwaysOnTop'...
        );
 
 if ~exist('isOnTop','var'); isOnTop=true; end
@@ -71,12 +71,24 @@ assert(...
       );
 
 
-%% Pre-checks
+%% Action
+
+if isMatlabVer('>=', [25, 1]) || matlab.ui.internal.isUIFigure(figureHandle)
+    wasOnTop = strcmp(get(figureHandle, 'WindowStyle'), 'alwaysontop');
+    if ~isempty(isOnTop)
+        if isOnTop
+            set(figureHandle, 'WindowStyle', 'alwaysontop');
+        else
+            set(figureHandle, 'WindowStyle', 'normal');
+        end
+    end
+    drawnow;
+    return
+end
+
+%% Pre-checks (legacy Java figures)
 
 error(javachk('swing',mfilename)) % Swing components must be available.
-
-
-%% Action
 
 % Flush the Event Queue of Graphic Objects and Update the Figure Window.
 drawnow expose
