@@ -4,9 +4,9 @@ tests = functiontests(localfunctions);
 end
 
 function testDuplicateNamesAndReorderedSubgroups(testCase)
-assumeTrue(testCase,usejava('jvm'),'Atlas control requires Java.');
+lastwarn('');
 scene=figure('Visible','off');
-cleanupScene=onCleanup(@() delete(scene)); %#ok<NASGU>
+cleanupScene=onCleanup(@() deleteIfValid(scene)); %#ok<NASGU>
 ax=axes('Parent',scene);
 toolbar=uitoolbar(scene);
 names={'palhy.nii.gz','palhy.mat','CNIII.nii.gz','CNIII.mat', ...
@@ -48,60 +48,84 @@ options.native=0;
 options.atlasset='FOCUS mapping regression';
 options.d3.verbose='off';
 control=ea_atlasselect(buttons,surfs,atlases,options,scene,labelbutton,labels);
-cleanupControl=onCleanup(@() delete(control)); %#ok<NASGU>
-handles=getappdata(control,'handles');
-h=getappdata(control,'h');
-verifyEqual(testCase,h.sgsubsurf{1}{1},[3 4]);
-verifyEqual(testCase,h.sgsubsurf{1}{2},[7 8]);
-verifyEqual(testCase,h.sgsubsurf{1}{3},9);
-verifyEqual(testCase,h.sgsubsurf{2}{3},10);
+cleanupControl=onCleanup(@() deleteIfValid(control)); %#ok<NASGU>
+
+verifyEqual(testCase,char(control.UIFigure.Visible),'off');
+verifyEqual(testCase,{control.AtlasTree.Children.Text},{'Tracts','Volumes'});
+verifyEqual(testCase,control.sgsubsurf{1}{1},[3 4]);
+verifyEqual(testCase,control.sgsubsurf{1}{2},[7 8]);
+verifyEqual(testCase,control.sgsubsurf{1}{3},9);
+verifyEqual(testCase,control.sgsubsurf{2}{3},10);
 verifyEqual(testCase,surfs{1}.Tag,surfs{3}.Tag);
 verifyEqual(testCase,surfs{5}.Tag,surfs{7}.Tag);
 
 % The tract preset must select the fibers while hiding same-named volumes.
 preset=struct('label','Tracts only','show',[2 4 5],'hide',[1 3 6], ...
     'default','absolute');
-applyPreset(handles,preset);
+applyPreset(control,preset);
 expected=repmat({'off'},size(buttons));
 expected([3 4 7 8 9])={'on'};
 verifyEqual(testCase,arrayfun(@(b) char(b.State),buttons,'UniformOutput',false),expected);
 verifyEqual(testCase,cellfun(@(p) char(p.Visible),surfs,'UniformOutput',false),expected);
+verifyTrue(testCase,control.isSideChecked(1,1,1));
+verifyFalse(testCase,control.isSideChecked(2,1,1));
 
 % Show/hide all must reach all four formerly orphaned tract patches.
 preset.show=[];
 preset.hide=1:numel(names);
-applyPreset(handles,preset);
+applyPreset(control,preset);
 verifyTrue(testCase,all(cellfun(@(p) strcmp(p.Visible,'off'),surfs)));
+verifyEmpty(testCase,control.AtlasTree.CheckedNodes);
 preset.show=1:numel(names);
 preset.hide=[];
-applyPreset(handles,preset);
+applyPreset(control,preset);
 verifyTrue(testCase,all(cellfun(@(p) strcmp(p.Visible,'on'),surfs)));
 
 % A checkbox click must hide only the chosen oculomotor tract hemisphere.
-import com.mathworks.mwswing.checkboxtree.*
-jtree=getappdata(control,'jtree');
-set(h.sgsubside{1}{2}{2},'SelectionState',SelectionState.NOT_SELECTED);
-event=java.awt.event.MouseEvent(jtree,502,0,0,0,0,1,false);
-ea_atlasselect('mouseReleasedCallback',jtree,event,h);
+control.setSideChecked(1,2,2,false);
 verifyEqual(testCase,char(surfs{8}.Visible),'off');
 verifyEqual(testCase,char(buttons(8).State),'off');
 verifyEqual(testCase,char(surfs{6}.Visible),'on');
 verifyEqual(testCase,char(surfs{7}.Visible),'on');
+verifyFalse(testCase,control.isSideChecked(1,2,2));
+verifyTrue(testCase,control.isSideChecked(1,2,1));
 
 % Synchronizing an individual toolbar change must target that exact tract.
 buttons(3).State='off';
-ea_synctree(handles);
+ea_synctree(control.UIFigure);
 verifyEqual(testCase,char(surfs{3}.Visible),'off');
 verifyEqual(testCase,char(surfs{1}.Visible),'on');
-verifyEqual(testCase,char(h.sgsubside{1}{1}{1}.getSelectionState), ...
-    'not selected');
-verifyEqual(testCase,char(h.sgsubside{2}{1}{1}.getSelectionState), ...
-    'selected');
+verifyFalse(testCase,control.isSideChecked(1,1,1));
+verifyTrue(testCase,control.isSideChecked(2,1,1));
+
+% Switching naming scheme updates tree node labels in place while keeping check state.
+verifyEqual(testCase,control.structNodes{1}{1}.Text,'Pallidofugal');
+control.NamingSchemeDropDown.Value=2;
+control.NamingSchemeDropDown.ValueChangedFcn(control.NamingSchemeDropDown,[]);
+verifyEqual(testCase,control.structNodes{1}{1}.Text,'palhy');
+verifyFalse(testCase,control.isSideChecked(1,1,1));
+verifyTrue(testCase,control.isSideChecked(2,1,1));
+
+% Ensure no JAVACOMPONENT deprecation warning was emitted.
+[warnMsg,warnId]=lastwarn;
+verifyFalse(testCase,contains(warnMsg,'JAVACOMPONENT','IgnoreCase',true), ...
+    sprintf('Unexpected warning (%s): %s',warnId,warnMsg));
+
+% Closing the main viewer scene must clean up the satellite app.
+delete(scene);
+verifyFalse(testCase,isvalid(control));
 end
 
-function applyPreset(handles,preset)
-setappdata(handles.presets,'presetactions',{preset});
-handles.presets.String={preset.label};
-handles.presets.Value=1;
-ea_atlasselect('presets_Callback',handles.presets,[],handles);
+function applyPreset(control,preset)
+control.presetActions={preset};
+control.PresetsDropDown.Items={preset.label};
+control.PresetsDropDown.ItemsData=1;
+control.PresetsDropDown.Value=1;
+control.PresetsDropDown.ValueChangedFcn(control.PresetsDropDown,[]);
+end
+
+function deleteIfValid(h)
+if ~isempty(h) && isvalid(h)
+    delete(h);
+end
 end

@@ -781,20 +781,22 @@ for row=rows
     end
 end
 
-% check if new atlas select window is open:
-figHandles = findobj('Type','figure');
-atlspres=0;
-for f=1:length(figHandles)
-    if strcmp(figHandles(f).Tag,'atlasselect')
-        atlspres=1;
-        break
+% Synchronize Atlas Control window if open:
+aswin = getappdata(resultfig, 'aswin');
+if isempty(aswin) || ~isgraphics(aswin)
+    figHandles = findall(0, 'Type', 'figure', 'Tag', 'atlasselect');
+    for f = 1:numel(figHandles)
+        if isequal(getappdata(figHandles(f), 'resultfig'), resultfig)
+            aswin = figHandles(f);
+            break
+        end
+    end
+    if isempty(aswin) && ~isempty(figHandles)
+        aswin = figHandles(1);
     end
 end
-if atlspres
-    atfig=figHandles(f);
-    clear figHandles
-    handles=getappdata(atfig,'handles');
-    ea_synctree(handles)
+if ~isempty(aswin) && isgraphics(aswin)
+    ea_synctree(aswin);
 end
 
 

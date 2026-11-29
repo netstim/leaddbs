@@ -1,78 +1,23 @@
-function ea_synctree(handles)
-ea_busyaction('on',handles.atlasselect,'atlcontrol');
+function ea_synctree(target)
+% Synchronize Atlas Control checkbox tree and surfaces from toolbar toggles.
 
-import com.mathworks.mwswing.checkboxtree.*
-
-h=getappdata(handles.atlasselect,'h');
-jtree=getappdata(handles.atlasselect,'jtree');
-atlases=getappdata(handles.atlasselect,'atlases');
-% will sync tree and surfaces based on toggle buttons
-sels=ea_storeupdatemodel(jtree,h);
-for branch=1:length(sels.branches)
-branchsel=[];
-    for leaf=1:length(sels.leaves{branch})
-        for side=1:length(sels.sides{branch}{leaf})
-            ixs=h.sgsubsurf{branch}{leaf}(side);
-            ixt=ixs;
-            switch h.togglebuttons(ixt).State
-                case 'on'
-                    set(h.sgsubside{branch}{leaf}{side},'SelectionState',SelectionState.SELECTED)
-                                            branchsel(end+1)=1;
-                    % check if siblings are also selected
-                    mixed=0;
-                    for chil=1:length(h.sgsubside{branch}{leaf})
-                        if ~strcmp(h.sgsubside{branch}{leaf}{chil}.getSelectionState,'selected')
-                            mixed=1;
-                            break
-                        end
-                    end
-                    % now set parent node accordingly
-                    if ~mixed
-                        set(h.sgsub{branch}{leaf},'SelectionState',SelectionState.SELECTED)
-                    else
-                        set(h.sgsub{branch}{leaf},'SelectionState',SelectionState.MIXED)
-                    end
-                    if ~strcmp(h.atlassurfs{ixs}.Visible,'on') % also make sure surface is right
-                        h.atlassurfs{ixs}.Visible='on';
-                    end
-
-                case 'off'
-                    set(h.sgsubside{branch}{leaf}{side},'SelectionState',SelectionState.NOT_SELECTED)
-                                                                branchsel(end+1)=0;
-                    % check if siblings are also selected
-                    mixed=0;
-                    for chil=1:length(h.sgsubside{branch}{leaf})
-                        if ~strcmp(h.sgsubside{branch}{leaf}{chil}.getSelectionState,'not selected')
-                            mixed=1;
-                            break
-                        end
-                    end
-                    % now set parent node accordingly
-                    if ~mixed
-                        set(h.sgsub{branch}{leaf},'SelectionState',SelectionState.NOT_SELECTED)
-                    else
-                        set(h.sgsub{branch}{leaf},'SelectionState',SelectionState.MIXED)
-                    end
-                    if ~strcmp(h.atlassurfs{ixs}.Visible,'off'); % also make sure surface is right
-                        h.atlassurfs{ixs}.Visible='off';
-                    end
-
-            end
-
-        end
-
-
-    end
-
-    % set master set checkbox:
-        if (any(branchsel<0)) || (any(branchsel>0) && ~(all(branchsel>0))) % mixed
-            set(h.sg{branch},'SelectionState',SelectionState.MIXED)
-        elseif all(branchsel>0) % all on
-            set(h.sg{branch},'SelectionState',SelectionState.SELECTED)
-
-        elseif all(branchsel==0) % all off
-            set(h.sg{branch},'SelectionState',SelectionState.NOT_SELECTED)
-        end
+if nargin < 1 || isempty(target)
+    return
 end
-jtree.updateUI
-ea_busyaction('off',handles.atlasselect,'atlcontrol');
+
+app = [];
+if isa(target, 'ea_atlasselect')
+    app = target;
+elseif isstruct(target) && isfield(target, 'atlasselect')
+    if isa(target.atlasselect, 'ea_atlasselect')
+        app = target.atlasselect;
+    elseif isgraphics(target.atlasselect)
+        app = getappdata(target.atlasselect, 'app');
+    end
+elseif isgraphics(target)
+    app = getappdata(target, 'app');
+end
+
+if ~isempty(app) && isvalid(app)
+    app.syncFromToggles();
+end

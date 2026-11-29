@@ -35,20 +35,35 @@ if mninative==2
     end
 end
 
+allAtlases = [atlases, natlases];
+isDropDown = isa(handles.atlassetpopup, 'matlab.ui.control.DropDown');
 try
-    set(handles.atlassetpopup,'String',[atlases,natlases]);
+    if isDropDown
+        handles.atlassetpopup.Items = allAtlases;
+        handles.atlassetpopup.ItemsData = 1:numel(allAtlases);
+    else
+        set(handles.atlassetpopup,'String',allAtlases);
+    end
 catch
     keyboard
 end
 
-[~,defix]=ismember(options.prefs.machine.defaultatlas,[atlases,natlases]);
+[~,defix]=ismember(options.prefs.machine.defaultatlas,allAtlases);
 if defix
-    set(handles.atlassetpopup,'Value',defix);
+    if isDropDown
+        handles.atlassetpopup.Value = defix;
+    else
+        set(handles.atlassetpopup,'Value',defix);
+    end
 end
 
 if ~isempty(oldatlas)
-    [~,oldix]=ismember(oldatlas,[atlases,natlases]);
+    [~,oldix]=ismember(oldatlas,allAtlases);
     if oldix
-        set(handles.atlassetpopup,'Value',oldix);
+        if isDropDown
+            handles.atlassetpopup.Value = oldix;
+        else
+            set(handles.atlassetpopup,'Value',oldix);
+        end
     end
 end

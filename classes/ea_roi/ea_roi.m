@@ -497,6 +497,12 @@ end
 
 function ea_roivisible(~,~,onoff,obj)
     obj.Visible=onoff;
+    if ~isempty(obj.plotFigureH) && isgraphics(obj.plotFigureH)
+        aswin = getappdata(obj.plotFigureH, 'aswin');
+        if ~isempty(aswin) && isgraphics(aswin)
+            ea_synctree(aswin);
+        end
+    end
 end
 
 function restoretooltips(rois,tooltips)
