@@ -20,10 +20,6 @@ function varargout = lead(varargin)
 %
 % See also: GUIDE, GUIDATA, GUIHANDLES
 
-% Edit the above text to modify the response to help lead
-
-% Last Modified by GUIDE v2.5 31-Jul-2016 21:00:09
-
 % Fast-path CLI subcommands directly without loading/destroying lead.fig
 if nargin >= 1 && (ischar(varargin{1}) || isstring(varargin{1}))
     firstArg = char(varargin{1});
