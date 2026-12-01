@@ -21,13 +21,20 @@ classdef ea_conda_env
 
         function obj = ea_conda_env(ymlname)
             ymlname = erase(ymlname, '.yml');
-            ymlfile = ea_regexpdir(fullfile(fileparts(mfilename('fullpath')), 'environments'), ['^', ymlname, '\.yml$'], 0);
-            if ~isempty(ymlfile)
-                obj.yml = ymlfile{1};
+            envDir = fullfile(fileparts(mfilename('fullpath')), 'environments');
+            directFile = fullfile(envDir, [char(ymlname), '.yml']);
+            if isfile(directFile)
+                obj.yml = directFile;
             else
-                ea_cprintf('CmdWinErrors', 'Environment yml file doesn''t exist!\n');
-                obj.yml = [];
-                return;
+                ymlList = dir(fullfile(envDir, '*.yml'));
+                idx = find(strcmpi({ymlList.name}, [char(ymlname), '.yml']), 1);
+                if ~isempty(idx)
+                    obj.yml = fullfile(envDir, ymlList(idx).name);
+                else
+                    ea_cprintf('CmdWinErrors', 'Environment yml file doesn''t exist!\n');
+                    obj.yml = [];
+                    return;
+                end
             end
             fileID = fopen(obj.yml);
             obj.name = regexp(fgetl(fileID), '(?<=name:\s+).*', 'match', 'once');

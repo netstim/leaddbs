@@ -69,6 +69,12 @@ def check_electrode_availability(reco_electrode):
         "PMT 2102-12-094": "PMTsEEG2102_12",
         "PMT 2102-14-094": "PMTsEEG2102_14",
         "PMT 2102-16-094": "PMTsEEG2102_16",
+        "AdTech BF08R-SP21X": "BF08R_SP21X_0C3",
+        "AdTech BF10R-SP21X": "BF10R_SP21X_0C3",
+        "AdTech BF12R-SP21X": "BF12R_SP21X_0C3",
+        "AdTech BF08R-SP05X": "BF08R_SP05X_0BH",
+        "AdTech BF10R-SP05X": "BF10R_SP05X_0BH",
+        "AdTech BF12R-SP05X": "BF12R_SP05X_0BH",
     }
 
     for lead in electrode_names.keys():
@@ -116,11 +122,11 @@ def get_geom_definitions(contact_locations):
     unit_directions = unit_directions.flatten()
     
     Dimensions = {
-                "x[mm]": 100.0
+                "x[mm]": 70.0
                 + np.abs(unit_directions[0]) * actual_span * 2.0,
-                "y[mm]": 100.0
+                "y[mm]": 70.0
                 + np.abs(unit_directions[1]) * actual_span * 2.0,
-                "z[mm]": 100.0
+                "z[mm]": 70.0
                 + np.abs(unit_directions[2]) * actual_span * 2.0,
             }
     
@@ -168,9 +174,9 @@ if __name__ == '__main__':
     ''' input processing '''
     SEEG_recos = sys.argv[1]
     _,extension = os.path.splitext(SEEG_recos)
-    if extension == '.tsv':
-        # either we get reco from tsv (Clemens' format)
-        SEEG_recos_df = pd.read_csv(SEEG_recos, sep='\t')
+    if extension == '.tsv' or extension == '.csv':
+        # either we get reco from tsv (BIDS format)
+        SEEG_recos_df = pd.read_csv(SEEG_recos, sep=None, engine='python')  # make sure that contact numbering in the ascending order
     elif extension == '.mat':
         print("Lead-DBS reconstruction files are currently not supported")
         raise SystemExit()
@@ -182,7 +188,7 @@ if __name__ == '__main__':
     # stimulations in any case from .csv
     # separate file for each electrode!
     SEEG_stim = sys.argv[2]
-    SEEG_stim_df = pd.read_csv(SEEG_stim, sep=',')
+    SEEG_stim_df = pd.read_csv(SEEG_stim, sep=None, engine='python')
     SEEG_stim_df = SEEG_stim_df.replace('None', np.nan)
     SEEG_stim_array = SEEG_stim_df.to_numpy()     
     
@@ -191,10 +197,11 @@ if __name__ == '__main__':
     else:
         current_controlled = False  
 
-    Electrode_ID = int(sys.argv[4])
+    #Electrode_ID = int(sys.argv[4])
+    Electrode_ID = sys.argv[4]
     if Electrode_ID != None:
         # if elecrode ID is specified, drop entries for the rest
-        SEEG_recos_df = SEEG_recos_df[SEEG_recos_df['Electrode_ID'] == Electrode_ID]
+        SEEG_recos_df = SEEG_recos_df[SEEG_recos_df['group'] == Electrode_ID]
         Electrode_ID_given = True
     else:
         Electrode_ID_given = False
@@ -211,10 +218,13 @@ if __name__ == '__main__':
     for stim_i in range(SEEG_stim_df.shape[0]):
     
         # electrode type and ID
-        electrode = SEEG_recos_df.loc[SEEG_recos_df['Electrode_ID'] == Electrode_ID, 'electrode']
+        if 'model' in SEEG_recos_df:
+            electrode = SEEG_recos_df.loc[SEEG_recos_df['group'] == Electrode_ID, 'model']
+        else:
+            electrode = SEEG_recos_df.loc[SEEG_recos_df['group'] == Electrode_ID, 'electrode']
         oss_electrode = check_electrode_availability(electrode.iloc[0])  
         if not Electrode_ID_given:
-            Electrode_ID = SEEG_recos_df['Electrode_ID'][stim_i]
+            Electrode_ID = SEEG_recos_df['group'][stim_i]
         
         # ToDO: sanity check for the number of contacts in the stim. protocol file for this electrode model
         
@@ -234,7 +244,7 @@ if __name__ == '__main__':
                
         cnts_first_last = []
         cnts_labels = []
-        cnts_first_last.append(SEEG_recos_df[(SEEG_recos_df['name'] == used_contacts[0]) & (SEEG_recos_df['Electrode_ID'] == Electrode_ID)])        
+        cnts_first_last.append(SEEG_recos_df[(SEEG_recos_df['name'] == used_contacts[0]) & (SEEG_recos_df['group'] == Electrode_ID)])        
         cnts_labels.append(used_contacts[0])
         
         flip = False
@@ -249,24 +259,24 @@ if __name__ == '__main__':
                 flip = True
 
                 # check the previous contact coordinates from the reconstruction file                
-                row_index = SEEG_recos_df[(SEEG_recos_df['name'] == used_contacts[0]) & (SEEG_recos_df['Electrode_ID'] == Electrode_ID)].index.min()
+                row_index = SEEG_recos_df[(SEEG_recos_df['name'] == used_contacts[0]) & (SEEG_recos_df['group'] == Electrode_ID)].index.min()
                 previous_row_index = SEEG_recos_df.index[SEEG_recos_df.index.get_loc(row_index) - 1]
-                if SEEG_recos_df.loc[previous_row_index,'Electrode_ID'] == Electrode_ID:
+                if SEEG_recos_df.loc[previous_row_index,'group'] == Electrode_ID:
                     cnts_labels.append(SEEG_recos_df.loc[previous_row_index,'name'])
-                    cnts_first_last.append(SEEG_recos_df[(SEEG_recos_df['name'] == cnts_labels[-1]) & (SEEG_recos_df['Electrode_ID'] == Electrode_ID)])
+                    cnts_first_last.append(SEEG_recos_df[(SEEG_recos_df['name'] == cnts_labels[-1]) & (SEEG_recos_df['group'] == Electrode_ID)])
                     
             else:
                 # check the next contact coordinates from the reconstruction file      
-                row_index = SEEG_recos_df[(SEEG_recos_df['name'] == used_contacts[0]) & (SEEG_recos_df['Electrode_ID'] == Electrode_ID)].index.min()
+                row_index = SEEG_recos_df[(SEEG_recos_df['name'] == used_contacts[0]) & (SEEG_recos_df['group'] == Electrode_ID)].index.min()
                 next_row_index = SEEG_recos_df.index[SEEG_recos_df.index.get_loc(row_index) + 1]
-                if SEEG_recos_df.loc[next_row_index,'Electrode_ID'] == Electrode_ID:
+                if SEEG_recos_df.loc[next_row_index,'group'] == Electrode_ID:
                     cnts_labels.append(SEEG_recos_df.loc[next_row_index,'name'])
-                    cnts_first_last.append(SEEG_recos_df[(SEEG_recos_df['name'] == cnts_labels[-1]) & (SEEG_recos_df['Electrode_ID'] == Electrode_ID)])
+                    cnts_first_last.append(SEEG_recos_df[(SEEG_recos_df['name'] == cnts_labels[-1]) & (SEEG_recos_df['group'] == Electrode_ID)])
                 
                 #cnts_labels.append(contacts[next_cnt_inx])
-                #cnts_first_last.append(SEEG_recos_df[(SEEG_recos_df['name'] == contacts[next_cnt_inx]) & (SEEG_recos_df['Electrode_ID'] == Electrode_ID)])
+                #cnts_first_last.append(SEEG_recos_df[(SEEG_recos_df['name'] == contacts[next_cnt_inx]) & (SEEG_recos_df['group'] == Electrode_ID)])
         else:
-            cnts_first_last.append(SEEG_recos_df[(SEEG_recos_df['name'] == used_contacts[-1]) & (SEEG_recos_df['Electrode_ID'] == Electrode_ID)])
+            cnts_first_last.append(SEEG_recos_df[(SEEG_recos_df['name'] == used_contacts[-1]) & (SEEG_recos_df['group'] == Electrode_ID)])
             cnts_labels.append(used_contacts[-1])
         
         # check contact coordinates
@@ -289,8 +299,12 @@ if __name__ == '__main__':
         elec_params = default_electrode_parameters[oss_electrode]
         # first_contact = first_active_coords - active_index * (spacing) * unit_direction
         # this might be wrong if the first contact (active tip) has a different length
-        imp_coords = np.array([contact_coords[0][0].values[0],contact_coords[0][1].values[0],contact_coords[0][2].values[0]]) - cnt_active_idx[0] * (elec_params.contact_length + elec_params.contact_spacing) * unit_directions
-
+        if 'BF' in oss_electrode:
+            # first contact spacing might be different
+            imp_coords = np.array([contact_coords[0][0],contact_coords[0][1],contact_coords[0][2]]) - (cnt_active_idx[0] * (elec_params.contact_length + elec_params.contact_spacing) + bool(cnt_active_idx[0]) * (elec_params.first_contact_spacing-elec_params.contact_spacing)) * unit_directions  
+        else:
+            imp_coords = np.array([contact_coords[0][0],contact_coords[0][1],contact_coords[0][2]]) - cnt_active_idx[0] * (elec_params.contact_length + elec_params.contact_spacing) * unit_directions         
+ 
         # offset = from tip to the center of the first contact 
         offset = elec_params.get_center_first_contact() * 1.0
         tip_position = imp_coords - offset * unit_directions
@@ -335,6 +349,7 @@ if __name__ == '__main__':
                     "y[mm]": tip_position[1],
                     "z[mm]": tip_position[2]
                   },
+                  "RequireAllContactsInBrain": False,
                   "EncapsulationLayer": {
                     "Thickness[mm]": 0.0,
                     "Material": "White matter",
@@ -366,12 +381,12 @@ if __name__ == '__main__':
               "LoadMesh": False,
               "LoadPath": "",
               "MeshingHypothesis": {
-                "Type": "Default",
+                "Type": "Fine",
                 "MaxMeshSize": 1000000.0,
                 "MeshSizeFilename": ""
               },
               "HPRefinement": {
-                "Active": False,
+                "Active": True,
                 "Levels": 2,
                 "Factor": 0.125
               },
@@ -420,7 +435,7 @@ if __name__ == '__main__':
                         "y[mm]": grid_center[1][0],
                         "z[mm]": grid_center[2][0]
                     },
-                    "Shape": {"x": 51, "y": 51, "z": 51},
+                    "Shape": {"x": 71, "y": 71, "z": 71},
                     "Direction": {
                         "x[mm]": 0,
                         "y[mm]": 0,
@@ -430,7 +445,7 @@ if __name__ == '__main__':
                     "CollapseVTA": True,  # questionable
                 }
             },
-            "OutputPath": os.path.join(os.path.dirname(SEEG_recos),'Results_VTA_E' + str(Electrode_ID) + '_protocol_' + str(stim_i)),
+            "OutputPath": os.path.join(os.path.dirname(SEEG_recos),'Results_VTA_' + str(Electrode_ID) + '_protocol_' + str(stim_i)),
             "SaveImpedance": False,
             "ExportVTK": True,
             "TemplateSpace": False,
@@ -438,7 +453,8 @@ if __name__ == '__main__':
             "CalcAxonActivation": False,
             "ActivationThresholdVTA[V-per-m]": 200.0,
             "FailFlag": 'rh',
-            "OutOfCore": False
+            "OutOfCore": False,
+            "TruncateAfterActivePartRatio": None
         }
             
         # contact dictionary is specified separately
@@ -446,7 +462,7 @@ if __name__ == '__main__':
         # only explicity model contacts between the first and the last active
         if len(used_contacts) == 1:
             cnt_range = range(cnt_active_idx[0],cnt_active_idx[0]+1)
-            print(cnt_range)
+            #print(cnt_range)
         else:
             cnt_range = range(cnt_active_idx[0],cnt_active_idx[-1]+1)
             
@@ -476,7 +492,7 @@ if __name__ == '__main__':
                         "Current[A]": stim_protocol[i]*0.001,
                         "Voltage[V]": 0.0,
                         "Floating": True,
-                        "MaxMeshSizeEdge": 0.08545132017764238  # hardcoded for now,
+                        "MaxMeshSizeEdge": 1e6  # hardcoded for now,
                     }
                 else:
                     cntct_dicts[cntcts_made] = {
@@ -485,7 +501,7 @@ if __name__ == '__main__':
                         "Current[A]": 0.0,
                         "Voltage[V]": stim_protocol[i],
                         "Floating": False,
-                        "MaxMeshSizeEdge": 0.08545132017764238  # hardcoded for now,
+                        "MaxMeshSizeEdge": 1e6  # hardcoded for now,
                     }
         
             cntcts_made += 1

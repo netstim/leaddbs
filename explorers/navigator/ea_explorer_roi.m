@@ -229,10 +229,8 @@ classdef ea_explorer_roi < handle
 
             if ~isempty(obj.plotFigureH)
                 if strcmp(obj.plotFigureH.Visible,'on') % only make GUI functioning if figure is visible.
-                    % Get the underlying java object using findobj
-                    jtoggle = findjobj(obj.toggleH);
-                    % Specify a callback to be triggered on any mouse release event
-                    set(jtoggle, 'MouseReleasedCallback', {@rightcallback,obj})
+                    % Bind right-click callback to open ROI control
+                    ea_bind_toggle_rightclick(obj.plotFigureH, obj.toggleH, {@ea_editroi, obj});
                 end
                 setappdata(obj.plotFigureH, 'addht', obj.htH);
             end
@@ -363,14 +361,15 @@ function changeevent(~,event)
     update_roi(event.AffectedObject,event.Source.Name);
 end
 
-function rightcallback(src, evnt,obj)
-    if evnt.getButton() == 3
-        ea_editroi(src,evnt,obj)
-    end
-end
-
 function ea_editroi(~,~,obj)
-    obj.controlH = ea_roicontrol(obj);
+    if isempty(obj.controlH) || ~isvalid(obj.controlH) || ...
+            (isprop(obj.controlH, 'UIFigure') && ~isgraphics(obj.controlH.UIFigure))
+        obj.controlH = ea_roicontrol(obj);
+    elseif isprop(obj.controlH, 'UIFigure')
+        figure(obj.controlH.UIFigure);
+    else
+        figure(obj.controlH);
+    end
 end
 
 function ea_roivisible(~,~,onoff,obj)

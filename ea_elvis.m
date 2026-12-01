@@ -23,16 +23,12 @@ end
 
 titlePrefix = erase(options.patientname, 'sub-');
 
-resultfig=figure('name', [titlePrefix,': Electrode-Scene'],...
+resultfig=ea_isolated_figure('name', [titlePrefix,': Electrode-Scene'],...
     'color', 'k', 'numbertitle', 'off',...
     'CloseRequestFcn', @closesatellites, 'visible', options.d3.verbose,...
-    'KeyPressFcn', @ea_keypress, 'KeyReleaseFcn', @ea_keyrelease);
+    'WindowKeyPressFcn', @ea_keypress, 'WindowKeyReleaseFcn', @ea_keyrelease);
 
 setappdata(resultfig,'options',options);
-
-ea_bind_dragndrop(resultfig, ...
-    @(obj,evt) DropFcn(obj,evt,resultfig), ...
-    @(obj,evt) DropFcn(obj,evt,resultfig));
 
 set(resultfig,'toolbar','none');
 ssz=get(0,'Screensize');
@@ -115,6 +111,9 @@ if ~strcmp(options.patientname,'No Patient Selected') % if not initialize empty 
                 ptidx = varargin{3};
                 % Only keep elstruct and isomatrix entries from selected patients
                 elstruct = elstruct(ptidx);
+                if isfield(options, 'patient_list')
+                    options.patient_list = options.patient_list(ptidx);
+                end
                 if ~isempty(options.d3.isomatrix)
                     for side=options.sides
                         % idx = setdiff(1:size(options.d3.isomatrix{1}{side},1), ptidx);
@@ -127,9 +126,10 @@ if ~strcmp(options.patientname,'No Patient Selected') % if not initialize empty 
 
             if options.d3.mirrorsides
                 elstruct=ea_mirrorsides(elstruct);
-                options.patient_list = [options.patient_list; options.patient_list];
+                options.patient_list = [options.patient_list(:); options.patient_list(:)];
                 try options.d3.isomatrix=ea_mirrorsides(options.d3.isomatrix); end
             end
+            setappdata(resultfig,'options',options);
         else
             multiplemode=0;
             [coords_mm,trajectory,markers]=ea_load_reconstruction(options);
@@ -142,34 +142,54 @@ if ~strcmp(options.patientname,'No Patient Selected') % if not initialize empty 
 
         elSide = cell(1, length(elstruct));
         for pt=1:length(elstruct)
-            if exist('el_render','var')
-                [el_render,el_label,elSide{pt}]=ea_renderelstruct(options,resultfig,elstruct,pt,el_render,el_label);
+            isSEEG = isfield(options, 'seeg') && logical(options.seeg);
+        
+            if isSEEG
+                % SEEG / LeGUI-specific rendering
+                if exist('el_render','var')
+                    [el_render, el_label, elSide{pt}] = ...
+                        ea_renderelstruct_seeg( ...
+                            options, resultfig, elstruct, pt, ...
+                            el_render, el_label);
+                else
+                    [el_render, el_label, elSide{pt}] = ...
+                        ea_renderelstruct_seeg( ...
+                            options, resultfig, elstruct, pt);
+                end
+        
             else
-                [el_render,el_label,elSide{pt}]=ea_renderelstruct(options,resultfig,elstruct,pt);
+                % Completely original Lead-DBS rendering
+                if exist('el_render','var')
+                    [el_render, el_label, elSide{pt}] = ea_renderelstruct(options, resultfig, elstruct, pt, el_render, el_label);
+                else
+                    [el_render, el_label, elSide{pt}] = ea_renderelstruct(options, resultfig, elstruct, pt);
+                end
             end
             if isfield(options, 'reconmethod') && isequal(options.reconmethod, 'LeGUI (Davis 2021)')
                 multiplemode = 1;
             end
             if ~multiplemode
-                side=options.sides(end);
-                d=load(options.subj.recon.recon);
-                plans=d.reco.electrode(side+1:end);
-                if ~isempty(plans)
-                    if isfield(plans,'plan')
-                        for plan=1:length(plans)
-                            pobj=ea_load_electrode(options.subj.recon.recon, side+plan);
-                            ea_add_trajectory([],[],options,pobj,side+plan);
+                side = options.sides(end);
+                d = load(options.subj.recon.recon);
+            
+                % Planned-electrode handling only applies to standard DBS reco files
+                if isfield(d, 'reco') && isfield(d.reco, 'electrode') && ~isempty(d.reco.electrode)
+                    plans = d.reco.electrode(side+1:end);
+            
+                    if ~isempty(plans) && isfield(plans, 'plan')
+                        for plan = 1:length(plans)
+                            pobj = ea_load_electrode(options.subj.recon.recon, side + plan);
+                            ea_add_trajectory([], [], options, pobj, side + plan);
                         end
                     end
                 end
-                eltext=getappdata(resultfig,'eltext');
 
+                % Keep the remaining original code below this point
+                eltext = getappdata(resultfig, 'eltext');
                 eltexttoggle=uitoggletool(ht, 'CData', ea_get_icn('electrode_segment'),...
                     'TooltipString', 'Contact Labels',...
                     'OnCallback', {@objvisible,eltext},...
                     'OffCallback', {@objinvisible,eltext}, 'State','off');
-
-
             end
 
             if options.d3.elrendering==1 && options.d3.exportBB % export vizstruct for lateron export to JSON file / Brainbrowser.
@@ -394,9 +414,10 @@ corticalbutton=uipushtool(ht,'CData',ea_get_icn('cortex'),...
     'ClickedCallback',{@opencortexviewer,resultfig,options});
 
 % Initialize SEEG Cortex-Button
-corticalbutton=uipushtool(ht,'CData',ea_get_icn('cortex'),...
-    'TooltipString','SEEG Cortex Visualization',...
-    'ClickedCallback',{@vis_cortex_seeg});
+seegcorticalbutton = uipushtool(ht, ...
+    'CData',ea_get_icn('cortex'), ...
+    'TooltipString','SEEG Cortex Visualization', ...
+    'ClickedCallback',{@vis_cortex_seeg,resultfig,options});
 
 % Initialize Cortical Strip-Button
 % cortelsbutton=uipushtool(ht,'CData',ea_get_icn('cortical_strip'),...
@@ -571,6 +592,10 @@ ea_figmenu(resultfig,'add');
 ax = findobj(resultfig.Children,'Type','axes');
 set(findobj(ax.Children,'Type','surface'),'HitTest','off');
 ea_mouse_camera(resultfig);
+
+ea_bind_dragndrop(resultfig, ...
+    @(obj,evt) DropFcn(obj,evt,resultfig), ...
+    @(obj,evt) DropFcn(obj,evt,resultfig));
 
 
 function ea_launch_setlighting(resultfig)
@@ -810,9 +835,10 @@ set(atls, 'Visible', 'off');
 
 function ctxelvisible(hobj,ev,atls,pt,side,onoff,options)
 
-if(getappdata(gcf,'altpressed'))
+resultfig = hobj.Parent.Parent;
+if(getappdata(resultfig,'altpressed'))
 
-    eltog=getappdata(hobj.Parent.Parent,'eltog');
+    eltog=getappdata(resultfig,'eltog');
     set(eltog,'State',onoff);
     for el=1:length(atls)
         for iside=1:length(options.sides)
@@ -900,9 +926,9 @@ if ~isempty(mercontrolfig) && isvalid(mercontrolfig)
     elseif any(strcmpi(event.Key, {'uparrow','leftarrow','downarrow','rightarrow'}))
         d = 1;  % Default step size
         if ~isempty(event.Modifier)
-            if ismember(event.Modifier, 'shift')
+            if ismember('shift', event.Modifier)
                 d = 2;  % Large step size
-            elseif ismember(event.Modifier, 'alt')
+            elseif ismember('alt', event.Modifier)
                 d = 3;  % Small step size
             end
         end

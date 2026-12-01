@@ -150,8 +150,6 @@ classdef ea_trajectory < handle
             switch obj.options.leadprod
                 case {'dbs','group'}
                     obj.toggledefault='macro';
-                case 'or'
-                    obj.toggledefault='planning';
             end
 
             if isempty(obj.elmodel)
@@ -174,12 +172,9 @@ classdef ea_trajectory < handle
             obj.toggleH=uitoggletool;
             update_trajectory(obj);
 
-            % Get the underlying java object using findobj
+            % Bind right-click callback to open trajectory control
             if strcmp(obj.plotFigureH.Visible,'on') % only needed if figure is really visible (when calling from lead group it could be hidden).
-                jtoggle = findjobj(obj.toggleH);
-
-                % Specify a callback to be triggered on any mouse release event
-                set(jtoggle, 'MouseReleasedCallback', {@rightcallback,obj})
+                ea_bind_toggle_rightclick(obj.plotFigureH, obj.toggleH, {@ea_editfiducial, obj});
                 addlistener(obj, 'showPlanning', 'PostSet', @ea_trajectory.changeevent);
                 addlistener(obj, 'hasPlanning', 'PostSet', @ea_trajectory.changeevent);
                 addlistener(obj, 'elmodel', 'PostSet', @ea_trajectory.changeevent);
@@ -536,13 +531,6 @@ function fn=stripext(fn)
 end
 
 
-function rightcallback(src, evt, obj)
-    if evt.getButton() == 3
-        ea_editfiducial(src,evt,obj)
-    end
-end
-
-
 function ea_editfiducial(Hobj, evt, obj)
     obj.controlH=ea_trajectorycontrol(obj);
 end
@@ -558,6 +546,7 @@ function ea_trajvisible(src, evt, onoff, obj)
             el_render(el).showMicro=ea_bool2onoff('off');
         end
     elseif getappdata(obj.plotFigureH,'cmdpressed') % rightclick
+        src.State = ea_bool2onoff(any([obj.showPlanning,obj.showMacro,obj.showMicro]));
         ea_editfiducial(src,evt,obj)
     else
         if ~isempty(obj.controlH) ...

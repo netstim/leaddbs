@@ -10,6 +10,7 @@ if isdeployed
     fields = strsplit(key, '.');
     prefs = setfield(prefs, fields{:}, value);
     savejson('', prefs, prefPath);
+    clear ea_prefs ea_getspace;
     return
 end
 
@@ -56,3 +57,5 @@ switch lower(whichPrefs)
             warning('Could not save preferences to user home directory. Please check permission.');
         end
 end
+
+clear ea_prefs ea_getspace;

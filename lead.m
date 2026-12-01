@@ -20,9 +20,85 @@ function varargout = lead(varargin)
 %
 % See also: GUIDE, GUIDATA, GUIHANDLES
 
-% Edit the above text to modify the response to help lead
-
-% Last Modified by GUIDE v2.5 31-Jul-2016 21:00:09
+% Fast-path CLI subcommands directly without loading/destroying lead.fig
+if nargin >= 1 && (ischar(varargin{1}) || isstring(varargin{1}))
+    firstArg = char(varargin{1});
+    guideCallbacks = {'lead_OpeningFcn', 'lead_OutputFcn', ...
+        'startdbs_Callback', 'startconnectome_Callback', ...
+        'startgroup_Callback', 'startanatomy_Callback'};
+    if ~ismember(firstArg, guideCallbacks)
+        if nargin == 1 && ~strcmpi(firstArg, 'napper')
+            welcomeFig = findall(0, 'Type', 'figure', 'Name', 'Welcome to the Lead Neuroimaging Suite');
+            if strcmpi(firstArg, 'path')
+                ea_setpath;
+                delete(welcomeFig);
+                return;
+            end
+            handled = true;
+            switch lower(firstArg)
+                case {'dbs', '-d', 'd'}
+                    ea_lead_init;
+                    if nargout
+                        [varargout{1:nargout}] = lead_dbs;
+                    else
+                        lead_dbs;
+                    end
+                case {'demo'}
+                    ea_lead_init;
+                    lead_dbs;
+                    lead_demo;
+                case {'group', '-g', 'g'}
+                    ea_lead_init;
+                    if nargout
+                        [varargout{1:nargout}] = lead_group;
+                    else
+                        lead_group;
+                    end
+                case {'groupconnectome', '-gc', 'gc'}
+                    ea_lead_init;
+                    lead_group_connectome;
+                case {'connectome', 'conn', '-c', 'c'}
+                    ea_lead_init;
+                    lead_connectome;
+                case {'mapper', 'connectomemapper', '-m', 'm'}
+                    ea_lead_init;
+                    lead_mapper;
+                case {'anatomy', '-a', 'a'}
+                    ea_lead_init;
+                    lead_anatomy;
+                case {'predict', '-p', 'p'}
+                    ea_lead_init;
+                    lead_predict;
+                case {'version', 'ver', '-v', 'v'}
+                    ea_lead_init;
+                    disp(ea_getvsn('local'));
+                case 'dir'
+                    ea_lead_init;
+                    cd(ea_getearoot);
+                case 'speak'
+                    ea_lead_init;
+                    fprintf('\n \n \n \n %s \n \n','L337-D8Z: "H3LLo 7o joO MY Phr13nd. l1V3 Lon9 4nd pRO5P3r."'); % yes, this indeed is an easter-egg.
+                otherwise
+                    handled = false;
+            end
+            if handled
+                delete(welcomeFig);
+                return;
+            end
+        elseif nargin == 2 && strcmp(firstArg, 'execute')
+            ea_lead_init;
+            fid = fopen(varargin{2}, 'r');
+            options = jsondecode(fread(fid, '*char')');
+            fclose(fid);
+            ea_run('run', options);
+            return;
+        elseif nargin > 2 && (ischar(varargin{2}) || isstring(varargin{2}))
+            ea_lead_init;
+            ea_command_line_run(varargin{:});
+            return;
+        end
+    end
+end
 
 % Begin initialization code - DO NOT EDIT
 gui_Singleton = 1;
@@ -58,104 +134,14 @@ handles.output = hObject;
 % Update handles structure
 guidata(hObject, handles);
 
-% set lead path first time. to overwrite path run: lead path
-if ~isdeployed && ~contains(path, fullfile(fileparts(mfilename),'helpers'))
-    ea_setpath;
-    if nargin>3
-        switch varargin{1}
-            case 'path'
-                delete(hObject)
-                return
-        end
+ea_lead_init;
+earoot = ea_getearoot;
+
+if nargin == 4 && strcmpi(varargin{1}, 'napper')
+    try % easter egg
+        load('ea_napper.mat');
+        sound(A, fs);
     end
-end
-
-earoot=ea_getearoot;
-
-ea_checkprefs;
-
-ea_checkbuildspace;
-
-ea_checkspm;
-
-% check existence of directories
-ea_checkleaddirs;
-
-% check for commands first
-if nargin == 4
-    switch lower(varargin{1})
-        case {'dbs', '-d', 'd'}
-            lead_dbs;
-            delete(handles.leadfigure)
-            return
-        case {'demo'}
-            lead_dbs;
-            lead_demo;
-            delete(handles.leadfigure)
-            return
-        case {'group', '-g', 'g'}
-            lead_group;
-            delete(handles.leadfigure)
-            return
-        case {'groupconnectome', '-gc', 'gc'}
-            lead_group_connectome;
-            delete(handles.leadfigure)
-            return
-        case {'connectome', 'conn', '-c', 'c'}
-            lead_connectome;
-            delete(handles.leadfigure)
-            return
-        case {'mapper','connectomemapper', '-m', 'm'}
-            lead_mapper;
-            delete(handles.leadfigure)
-            return
-        case {'napper'}
-            try % easter egg
-                load('ea_napper.mat');
-                sound(A,fs);
-            end
-        case {'or', '-o', 'o'}
-            lead_or;
-            delete(handles.leadfigure)
-            return
-        case {'anatomy', '-a', 'a'}
-            lead_anatomy;
-            delete(handles.leadfigure)
-            return
-        case {'predict', '-p', 'p'}
-            lead_predict;
-            delete(handles.leadfigure)
-            return
-        case {'version', 'ver', '-v', 'v'}
-            disp(ea_getvsn('local'));
-            delete(handles.leadfigure)
-            return
-        case 'dir'
-            cd(ea_getearoot);
-            delete(handles.leadfigure)
-            return
-        case 'path'
-            ea_setpath;
-            delete(handles.leadfigure)
-            return
-        case 'speak'
-            fprintf('\n \n \n \n %s \n \n','L337-D8Z: "H3LLo 7o joO MY Phr13nd. l1V3 Lon9 4nd pRO5P3r."'); % yes, this indeed is an easter-egg.
-            delete(handles.leadfigure)
-            return
-    end
-elseif nargin == 5 && strcmp(varargin{1}, 'execute') % execute options specified in .json file
-    set(hObject,'Visible','off'); drawnow;
-    fid = fopen(varargin{2},'r');
-    options = jsondecode(fread(fid,'*char')'); fclose(fid);
-    ea_run('run',options);
-    set(hObject,'Visible','on'); drawnow;
-    close(hObject)
-    delete(handles.leadfigure)
-    return
-elseif nargin > 5
-    ea_command_line_run(varargin{:})
-    delete(handles.leadfigure)
-    return
 end
 
 set(handles.leadfigure,'name','Welcome to the Lead Neuroimaging Suite');
@@ -233,3 +219,13 @@ function startanatomy_Callback(hObject, eventdata, handles)
 % handles    structure with handles and user data (see GUIDATA)
 
 lead anatomy
+
+
+function ea_lead_init
+if ~isdeployed && ~contains(path, fullfile(fileparts(mfilename('fullpath')), 'helpers'))
+    ea_setpath;
+end
+ea_checkprefs;
+ea_checkbuildspace;
+ea_checkspm;
+ea_checkleaddirs;

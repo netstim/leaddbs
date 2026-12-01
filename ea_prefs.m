@@ -11,42 +11,81 @@ if ~exist('context', 'var')
     context = 'normal';
 end
 
+persistent cacheMap cachedRawU cachedRawMat cachedRawDefU cachedRawDefMat defaultMachine colormapChecked
+
+ufile = ea_prefspath(ea_prefsext);
+ufileMat = ea_prefspath('mat');
+defFile = [ea_getearoot, 'common', filesep, 'ea_prefs_default', ea_prefsext];
+defFileMat = [ea_getearoot, 'common', filesep, 'ea_prefs_default.mat'];
+
+if ~isfile(ufile)
+    copyfile(defFile, ufile, 'f');
+end
+
+if ~isfile(ufileMat)
+    copyfile(defFileMat, ufileMat, 'f');
+end
+
+rawU = readRawBytes(ufile);
+rawMat = readRawBytes(ufileMat);
+rawDefU = readRawBytes(defFile);
+rawDefMat = readRawBytes(defFileMat);
+
+userFileChanged = isempty(cacheMap) || ~isequal(rawU, cachedRawU);
+matFileChanged = isempty(cacheMap) || ~isequal(rawMat, cachedRawMat);
+defFileChanged = isempty(cacheMap) || ~isequal(rawDefU, cachedRawDefU);
+defMatChanged = isempty(cacheMap) || ~isequal(rawDefMat, cachedRawDefMat);
+
+if userFileChanged || matFileChanged || defFileChanged || defMatChanged
+    cacheMap = containers.Map('KeyType', 'char', 'ValueType', 'any');
+end
+
+cacheKey = [char(patientname), '|', char(context)];
+if isKey(cacheMap, cacheKey)
+    prefs = cacheMap(cacheKey);
+    return;
+end
+
 % get default prefs
+if defFileChanged && ~isdeployed
+    clear ea_prefs_default;
+end
 dprefs = ea_prefs_default(patientname);
-dmachine = load([ea_getearoot, 'common', filesep, 'ea_prefs_default.mat']);
-
-% Check default auto colormap setting
-try
-    eval([dprefs.d3.roi.defaultcolormap, ';'])
-catch
-    ea_cprintf('CmdWinWarnings', 'Default auto colormap was not set properly, fallback to ''turbo'' now.\n');
-    ea_setprefs('d3.roi.defaultcolormap', 'turbo', 'user');
+if isempty(defaultMachine) || defMatChanged
+    defaultMachine = load(defFileMat);
 end
+dmachine = defaultMachine;
 
-% if isdeployed
-%     disp(['Running Lead-DBS in compiled mode, CTFROOT=', ea_getearoot, '; HOME=', ea_gethome, '.']);
-% end
-
-if ~isfile(ea_prefspath(ea_prefsext))
-    copyfile([ea_getearoot, 'common', filesep, 'ea_prefs_default', ea_prefsext], ea_prefspath(ea_prefsext), 'f');
-end
-
-if ~isfile(ea_prefspath('mat'))
-    copyfile([ea_getearoot, 'common', filesep, 'ea_prefs_default.mat'], ea_prefspath('mat'), 'f');
+% Check default auto colormap setting once
+if isempty(colormapChecked)
+    colormapChecked = true;
+    try
+        feval(dprefs.d3.roi.defaultcolormap, 1);
+    catch
+        ea_cprintf('CmdWinWarnings', 'Default auto colormap was not set properly, fallback to ''turbo'' now.\n');
+        ea_setprefs('d3.roi.defaultcolormap', 'turbo', 'user');
+        userFileChanged = true;
+    end
 end
 
 % load user prefs
 try
     if ~isdeployed
-        % Temporarily add ~/.leaddbs to search path and get user prefs.
-        addpath(ea_prefsdir);
+        % Evaluate user prefs from ~/.leaddbs without mutating the global MATLAB search path.
+        pdir = ea_prefsdir;
+        oldDir = pwd;
+        cleanupDir = onCleanup(@() cd(oldDir));
+        cd(pdir);
+        if userFileChanged
+            clear ea_prefs_user;
+        end
         uprefs = ea_prefs_user(patientname);
-        rmpath(ea_prefsdir);
-        umachine = load(ea_prefspath('mat'));
+        clear cleanupDir;
+        umachine = load(ufileMat);
     else
         fid = fopen(ea_prefspath('json'),'rt');
         uprefs = jsondecode(fread(fid,'*char')'); fclose(fid);
-        umachine = load(ea_prefspath('mat'));
+        umachine = load(ufileMat);
     end
 catch ME
     prefs=dprefs; % it seems user-defined prefs cannot be loaded.
@@ -70,6 +109,28 @@ prefs.tranii=prefs.gtranii;
 prefs.cornii=prefs.gcornii;
 prefs.sagnii=prefs.gsagnii;
 prefs.ctnii=prefs.gctnii;
+
+if userFileChanged
+    rawU = readRawBytes(ufile);
+end
+cachedRawU = rawU;
+cachedRawMat = rawMat;
+cachedRawDefU = rawDefU;
+cachedRawDefMat = rawDefMat;
+if isempty(cacheMap)
+    cacheMap = containers.Map('KeyType', 'char', 'ValueType', 'any');
+end
+cacheMap(cacheKey) = prefs;
+
+
+function raw = readRawBytes(fpath)
+fid = fopen(fpath, 'rb');
+if fid < 0
+    raw = uint8([]);
+    return;
+end
+raw = fread(fid, '*uint8');
+fclose(fid);
 
 
 function prefs = combinestructs(prefs, uprefs)

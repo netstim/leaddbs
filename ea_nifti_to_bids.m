@@ -29,7 +29,7 @@ end
 
 if ischar(niiFiles)
     if isfolder(niiFiles)   % nii folder instead of nii files provided
-        niiFiles = ea_regexpdir(niiFiles, '\.nii(\.gz)$', 0);
+        niiFiles = ea_regexpdir(niiFiles, '\.nii(\.gz)?$', 0);
         if isempty(niiFiles)
             ea_cprintf('CmdWinWarnings', 'NIfTI not found in the specified folder!\n')
             return;
@@ -42,27 +42,29 @@ if ischar(niiFiles)
     end
 end
 
-% gzip *.nii
-for i=1:length(niiFiles)
-    if endsWith(niiFiles{i}, '.nii')
-        gzip(niiFiles{i});
-        delete(niiFiles{i});
-        niiFiles{i} = [niiFiles{i}, '.gz'];
-    end
-end
-
 jsonFiles = regexprep(niiFiles, '\.nii(\.gz)?$', '.json');
 
-h_wait = waitbar(0, 'Please wait while NIfTI images are being loaded');
-read_nii = nii_viewer('func_handle', 'read_nii');
-% cant initialize imgs and img_resolutions since some files might be corrupt /
-% not readable so we dont know the definitive length. This is fine and does
-% not lead to speed issues. / AH 2023
-cnt=1;
-for image_idx = 1:length(niiFiles)
+h_wait = waitbar(0, 'Please wait while NIfTI headers are being loaded');
+% Read only NIfTI headers and JSON sidecars at startup to keep memory usage
+% minimal and startup fast. Full 3D volumes are lazy-loaded on demand.
+cnt = 1;
+totalFiles = length(niiFiles);
+for image_idx = 1:totalFiles
     imgs{cnt,1} = struct();
     try
-        [imgs{cnt,1}.p, imgs{cnt,1}.frm, imgs{cnt,1}.rg, imgs{cnt,1}.dim] = read_nii(niiFiles{cnt}, [], 0);
+        hdr = nii_tool('hdr', niiFiles{cnt});
+        if hdr.dim(1) < 3 || any(hdr.dim(2:4) <= 1)
+            error('Not a valid 3-D NIfTI image.');
+        end
+        imgs{cnt,1}.nii_path = niiFiles{cnt};
+        imgs{cnt,1}.p = struct();
+        imgs{cnt,1}.p.nii = struct('hdr', hdr);
+        imgs{cnt,1}.p.pixdim = hdr.pixdim(2:4);
+        imgs{cnt,1}.p.perm = 1:3;
+        imgs{cnt,1}.p.flip = false(1,3);
+        dim = hdr.dim(2:4);
+        dim(dim < 1 | mod(dim, 1) ~= 0) = 1;
+        imgs{cnt,1}.dim = dim;
 
         % get .json and read it if possible
         if isfile(jsonFiles{cnt})
@@ -90,15 +92,10 @@ for image_idx = 1:length(niiFiles)
 
         continue; % some images (e.g. 1-dimensional) will not be readable, skip them.
     end
-    imgs{cnt,1}.percentile = prctile(imgs{cnt,1}.p.nii.img(:), 95, 'all');
-    imgs{cnt,1}.img_thresholded = imgs{cnt,1}.p.nii.img(:);
-    imgs{cnt,1}.img_thresholded(imgs{cnt,1}.img_thresholded > imgs{cnt,1}.percentile) = nan;
-    imgs{cnt,1}.img_thresholded(imgs{cnt,1}.img_thresholded < median(imgs{cnt,1}.p.nii.img(:))) = nan;
-    imgs{cnt,1}.img_thresholded = imgs{cnt,1}.img_thresholded(~isnan(imgs{cnt,1}.img_thresholded));
     imgs_resolution{cnt,1} = [imgs{cnt,1}.p.pixdim(1), imgs{cnt,1}.p.pixdim(2), imgs{cnt,1}.p.pixdim(3)];
 
-    cnt=cnt+1;
-    waitbar(image_idx / length(niiFiles), h_wait, sprintf('Please wait while Niftii images are being loaded (%i/%i)', image_idx, length(niiFiles)));
+    cnt = cnt + 1;
+    waitbar(image_idx / totalFiles, h_wait, sprintf('Please wait while NIfTI headers are being loaded (%i/%i)', image_idx, totalFiles));
 end
 close(h_wait);
 % refresh json files only from the readable niftis
@@ -147,6 +144,10 @@ end
 % create GUI
 uiapp = nifti_to_bids;
 setappdata(uiapp.UIFigure, 'niiFolder', fileparts(niiFiles{1}));
+setappdata(uiapp.UIFigure, 'imgs_meta', imgs);
+img_cache = struct('max_size', 5, 'order', [], 'data', {cell(N_fnames, 1)}, 'snapshots', {cell(N_fnames, 1)});
+setappdata(uiapp.UIFigure, 'img_cache', img_cache);
+setappdata(uiapp.UIFigure, 'current_img_idx', []);
 
 % populate table
 uiapp.niiFileTable.Data = nifti_table_preallocated;
@@ -184,7 +185,7 @@ uiapp.CancelButton.ButtonPushedFcn =  @(btn,event) cancel_button_function(uiapp)
 uiapp.UIFigure.CloseRequestFcn = @(btn,event) cancel_button_function(uiapp);
 
 % looup table behaviour
-uiapp.LookupButton.ButtonPushedFcn = @(btn,event) lookup_button_function(uiapp, imgs, imgs_resolution, table_options, subjID, anat_modalities, postop_modalities);
+uiapp.LookupButton.ButtonPushedFcn = @(btn,event) lookup_button_function(uiapp, imgs, imgs_resolution, table_options, subjID, anat_modalities, postop_modalities, postop_acq_tags);
 
 setappdata(groot, 'sortedFiles', []);
 setappdata(groot, 'returnCode', '');
@@ -205,7 +206,7 @@ end
 
 %% define callback of man GUI
 %% lookup button function
-function lookup_button_function(uiapp, imgs, imgs_resolution, table_options, subjID, anat_modalities, postop_modalities)
+function lookup_button_function(uiapp, imgs, imgs_resolution, table_options, subjID, anat_modalities, postop_modalities, postop_acq_tags)
 
 lookup_table_gui = ea_default_lookup;
 lookup_table = getpref('dcm2bids', 'lookuptable');
@@ -224,12 +225,12 @@ lookup_table_gui.LoadjsonButton.ButtonPushedFcn = @(btn,event) load_json_file(lo
 lookup_table_gui.CancelButton.ButtonPushedFcn = @(btn,event) cancel_lookup_function(lookup_table_gui);
 
 % save button
-lookup_table_gui.SaveButton.ButtonPushedFcn = @(btn,event) save_lookup_function(uiapp, lookup_table_gui, imgs, imgs_resolution,  table_options, subjID, anat_modalities, postop_modalities);
+lookup_table_gui.SaveButton.ButtonPushedFcn = @(btn,event) save_lookup_function(uiapp, lookup_table_gui, imgs, imgs_resolution, table_options, subjID, anat_modalities, postop_modalities, postop_acq_tags);
 
 waitfor(lookup_table_gui.UIFigure);
 end
 
-function save_lookup_function(main_gui, lookup_table_gui, imgs, imgs_resolution, table_options, subjID, anat_modalities, postop_modalities)
+function save_lookup_function(main_gui, lookup_table_gui, imgs, imgs_resolution, table_options, subjID, anat_modalities, postop_modalities, postop_acq_tags)
 
 lookup_table = convert_table_to_lookup_struct(lookup_table_gui.UITable.Data);
 
@@ -681,19 +682,8 @@ for i = find(uiapp.niiFileTable.Data.Include)'
 
     session = char(uiapp.niiFileTable.Data.Session(i));
     type = char(uiapp.niiFileTable.Data.Type(i));
-    run = char(uiapp.niiFileTable.Data.Run(i));
-    task = char(uiapp.niiFileTable.Data.Task(i));
     modality = char(uiapp.niiFileTable.Data.Modality(i));
     acq = char(uiapp.niiFileTable.Data.Acquisition(i));
-
-    % depending on the modality, choose extensions of files to be copied
-    if ~strcmp(modality, 'dwi')
-        extensions = {'.nii.gz', '.json'};
-    else
-        extensions = {'.nii.gz', '.json', '.bval', '.bvec'};
-    end
-
-    % get filename
     fname = char(uiapp.niiFileTable.UserData.fnames(i));
 
     export_folder = fullfile(dataset_folder, 'rawdata', subjID, ['ses-', session], type);
@@ -702,16 +692,14 @@ for i = find(uiapp.niiFileTable.Data.Include)'
     end
 
     destin_no_ext = fullfile(export_folder, fname);
-    source_no_ext = fullfile(getappdata(uiapp.UIFigure, 'niiFolder'), uiapp.niiFileTable.Data.Filename{i});
-
-    for j = 1:length(extensions)
-        source = [source_no_ext extensions{j}];
-        if isfile(source)
-            copyfile(source, [destin_no_ext, extensions{j}])
-        else
-            ea_cprintf('CmdWinWarnings', 'File not found:\n%s\n', source);
-        end
+    imgs_meta = getappdata(uiapp.UIFigure, 'imgs_meta');
+    if ~isempty(imgs_meta) && i <= numel(imgs_meta) && isfield(imgs_meta{i}, 'nii_path')
+        source_no_ext = ea_niifileparts(imgs_meta{i}.nii_path);
+    else
+        source_no_ext = fullfile(getappdata(uiapp.UIFigure, 'niiFolder'), uiapp.niiFileTable.Data.Filename{i});
     end
+
+    export_bids_sequence(source_no_ext, destin_no_ext, modality);
 
     % generate key for .json file
     if strcmp('-', acq) || strcmp('', acq)
@@ -736,10 +724,75 @@ catch ME
     ea_cprintf('CmdWinWarnings', 'Could not generate raw images JSON (non-critical):\n%s\n', ME.message);
 end
 
+% Mirror legacy migration behaviour: if a DWI was imported, populate
+% derivatives/leaddbs/<sub>/preprocessing/dwi/ from rawdata so the BIDS
+% sidecars (.bval/.bvec) are co-located with the DWI in both stages.
+rawDwiDir = fullfile(dataset_folder, 'rawdata', subjID, 'ses-preop', 'dwi');
+if isfolder(rawDwiDir) && ~isempty(dir(fullfile(rawDwiDir, '*_dwi.nii*')))
+    dtiOptions.root = [fullfile(dataset_folder, 'derivatives', 'leaddbs'), filesep];
+    dtiOptions.patientname = subjID;
+    dtiOptions.prefs = struct();
+    try
+        ea_prepare_dti_bids(dtiOptions);
+    catch ME
+        ea_cprintf('CmdWinWarnings', 'Could not stage DWI into preprocessing (non-critical):\n%s\n', ME.message);
+    end
+end
+
 setappdata(groot, 'sortedFiles', sortedFiles);
 setappdata(groot, 'returnCode', 'okay');
 delete(uiapp);      % close window
 
+end
+
+function export_bids_sequence(source_no_ext, destin_no_ext, modality)
+% Export NIfTI as .nii.gz (compress on the fly only if source is uncompressed .nii)
+source_niigz = [source_no_ext, '.nii.gz'];
+source_nii = [source_no_ext, '.nii'];
+destin_niigz = [destin_no_ext, '.nii.gz'];
+
+if isfile(source_niigz)
+    if ~strcmp(GetFullPath(source_niigz), GetFullPath(destin_niigz))
+        copyfile(source_niigz, destin_niigz);
+    end
+elseif isfile(source_nii)
+    destin_nii = [destin_no_ext, '.nii'];
+    if ~strcmp(GetFullPath(source_nii), GetFullPath(destin_nii))
+        copyfile(source_nii, destin_nii);
+    end
+    gzip(destin_nii);
+    delete(destin_nii);
+else
+    ea_cprintf('CmdWinWarnings', 'File not found:\n%s\n', source_niigz);
+end
+
+if strcmp(modality, 'dwi')
+    sidecar_extensions = {'.json', '.bval', '.bvec'};
+else
+    sidecar_extensions = {'.json'};
+end
+
+for j = 1:length(sidecar_extensions)
+    ext = sidecar_extensions{j};
+    source = [source_no_ext, ext];
+    % BIDS requires .bval/.bvec to share the DWI basename. If dcm2niix
+    % produced a sidecar with a slightly different stem, fall back to a
+    % unique sidecar in the same source folder.
+    if ~isfile(source) && strcmp(modality, 'dwi') && any(strcmp(ext, {'.bval', '.bvec'}))
+        sidecar = dir(fullfile(fileparts(source_no_ext), ['*', ext]));
+        if isscalar(sidecar)
+            source = fullfile(sidecar(1).folder, sidecar(1).name);
+        end
+    end
+    if isfile(source)
+        destin_sidecar = [destin_no_ext, ext];
+        if ~strcmp(GetFullPath(source), GetFullPath(destin_sidecar))
+            copyfile(source, destin_sidecar);
+        end
+    else
+        ea_cprintf('CmdWinWarnings', 'File not found:\n%s\n', source);
+    end
+end
 end
 
 %% preview images in the middle
@@ -754,145 +807,295 @@ else
 end
 
 if ~isempty(img_idx)
-
-    img = imgs{img_idx, 1};
-
-    % Reorient img and hdr to RAS orientation (only for the viewer)
-    if img.p.nii.hdr.sform_code
-        M = img.p.nii.hdr.sform_mat(1:3, 1:3)./img.p.pixdim(1:3); % Normalized M
-    elseif img.p.nii.hdr.qform_code
-        M = img.p.nii.hdr.qform_mat(1:3, 1:3)./img.p.pixdim(1:3); % Normalized M
-    else % Fall back, suppose RAS
-        M = eye(3);
+    current_idx = getappdata(uiapp.UIFigure, 'current_img_idx');
+    if isequal(img_idx, current_idx) && ~isempty(getappdata(uiapp.UIFigure, 'img'))
+        return;
     end
-    orient_code = ea_aff2axcodes(M);
-    [~, p] = max(abs(M), [], 2); % Calculate permute vector
-    reorient_code = p';
-    if img.p.nii.hdr.dim(1) > 3 % 4D image compatibility
-        permute_vec = [p', 4:img.p.nii.hdr.dim(1)];
-    else
-        permute_vec = p';
-    end
-    img.p.nii.img = permute(img.p.nii.img, permute_vec);
-    M_permuted = M(:, p);
-    for i = 1:3
-        if M_permuted(i, i) < 0 % Flip when necessary
-            img.p.nii.img = flip(img.p.nii.img, i);
-            reorient_code(i) = -reorient_code(i);
-        end
-    end
-    img.dim(1:3) = img.dim(p');
-    img.p.nii.hdr.dim(2:4) = img.p.nii.hdr.dim(p'+1);
-    img.p.pixdim(1:3) = img.p.pixdim(p');
-    if ~all(reorient_code == [1 2 3]) % Add additional info in the bottom right panel
-        reorient_code = sprintf('[%d %d %d]', reorient_code);
-    else
-        reorient_code = 'N/A';
-    end
-    
-    % update info area
-    try
-        time_and_date_ugly = img.p.nii.ext.edata_decoded.AcquisitionDateTime;
-        time_and_date_pretty = sprintf('%s.%s.%s %s:%s', num2str(time_and_date_ugly(7:8)), ...
-            num2str(time_and_date_ugly(5:6)), num2str(time_and_date_ugly(1:4)), ...
-            num2str(time_and_date_ugly(9:10)), num2str(time_and_date_ugly(11:12)));
-    catch
-        time_and_date_pretty = 'N/A';
-    end
-    info_str = sprintf(['Size:\t\t\t[%s x %s x %s x %s]\n', ...
-        'Pixel dimensions:\t[%.2f x %.2f x %.2f]\n', ...
-        'Acquistion date:\t%s\n', ...
-        'Intensity range:\t[%.0f, %.0f]\n', ...
-        'Histogram range:\t[%.0f, %.0f]\n', ...
-        'Flip:\t\t\t\t[%d %d %d]\n', ...
-        'Orientation:\t\t%s\n', ...
-        'RAS reorient code:\t%s'], ...
-        num2str(img.p.nii.hdr.dim(2)),num2str(img.p.nii.hdr.dim(3)), num2str(img.p.nii.hdr.dim(4)), num2str(img.p.nii.hdr.dim(5)), ...
-        img.p.pixdim(1), img.p.pixdim(2), img.p.pixdim(3), ...
-        time_and_date_pretty, ...
-        min(img.p.nii.img(:)), max(img.p.nii.img(:)), ...
-        min(img.img_thresholded), max(img.img_thresholded), ...
-        img.p.flip(1), img.p.flip(2), img.p.flip(3), orient_code, reorient_code);
 
-    % if .json has been found, insert this into the info string as well
-    if img.json_found == 1
-        info_str = sprintf('%s\n\nInfo found in JSON sidecar:\n', info_str);
+    save_current_slice_state(uiapp);
 
-        keys = fieldnames(img.json_sidecar);
-        for i = 1:length(keys)
-            try
-                value = getfield(img.json_sidecar, keys{i});
-                if ~ischar(value)
-                    value = num2str(value);
-                end
-                info_str = sprintf('%s\n%s:\t%s', info_str, keys{i}, value);
-            end
-        end
+    img = get_loaded_img(uiapp, imgs, img_idx, false);
+    if isempty(img)
+        return;
     end
-    uiapp.infoArea.Value = {info_str};
 
-    % update histgram
-    h = histogram(uiapp.histogramAxes, img.img_thresholded, 'EdgeAlpha', 0.1, 'FaceColor', [1 1 1], 'EdgeColor', [1 1 1]);
-    uiapp.histogramAxes.Color = [0,0,0];
-
-    % plot images
+    setappdata(uiapp.UIFigure, 'current_img_idx', img_idx);
     setappdata(uiapp.UIFigure, 'img', img);
 
-    % coronal
-    cut_slice = round(img.dim(2)/2);
-    imagesc(uiapp.axes_cor, rot90(squeeze(img.p.nii.img(:, cut_slice, :, 1))), 'ButtonDownFcn', @(src, event) sliceButtonDownFunc(uiapp, event));
-    uiapp.axes_cor.Colormap = gray(128);
-    setappdata(uiapp.UIFigure, 'cut_slice_cor', cut_slice); % save current cut slice for scrolling
-    uiapp.axes_cor.DataAspectRatioMode = 'manual';
-    uiapp.axes_cor.DataAspectRatio = [img.p.pixdim(3), img.p.pixdim(1), 1];
+    % update info area and histogram
+    uiapp.infoArea.Value = {img.info_str};
+    histogram(uiapp.histogramAxes, img.img_thresholded, 'EdgeAlpha', 0.1, 'FaceColor', [1 1 1], 'EdgeColor', [1 1 1]);
+    uiapp.histogramAxes.Color = [0, 0, 0];
 
-    uiapp.axes_cor.YLabel.String = 'L';
-    uiapp.axes_cor.YLabel.Color = 'w';
-    uiapp.axes_cor.YLabel.Rotation = 0;
-    uiapp.axes_cor.YLabel.Position(2) = img.dim(3)/2 + uiapp.axes_cor.YLabel.Extent(4)/2;
-    uiapp.axes_cor.YLabel.Position(1) = -4;
+    % determine slice positions and 2D slice matrices (from 3D volume or static snapshot)
+    cut_cor = img.cut_slice_cor;
+    cut_sag = img.cut_slice_sag;
+    cut_axi = img.cut_slice_axi;
+    if isfield(img, 'is_snapshot') && img.is_snapshot
+        slice_cor = img.slice_cor;
+        slice_sag = img.slice_sag;
+        slice_axi = img.slice_axi;
+    else
+        slice_cor = rot90(squeeze(img.p.nii.img(:, cut_cor, :)));
+        slice_sag = rot90(squeeze(img.p.nii.img(cut_sag, :, :)));
+        slice_axi = rot90(img.p.nii.img(:, :, cut_axi));
+    end
 
-    uiapp.axes_cor.Title.String = 'S';
-    uiapp.axes_cor.Title.Color = 'w';
-    uiapp.axes_cor.Title.Position(1:2) = [img.dim(1)/2, 0];
+    setappdata(uiapp.UIFigure, 'cut_slice_cor', cut_cor);
+    setappdata(uiapp.UIFigure, 'cut_slice_sag', cut_sag);
+    setappdata(uiapp.UIFigure, 'cut_slice_axi', cut_axi);
 
-    % sagittal
-    cut_slice = round(img.dim(1)/2);
-    imagesc(uiapp.axes_sag, rot90(squeeze(img.p.nii.img(cut_slice, :, :, 1))), 'ButtonDownFcn', @(src, event) sliceButtonDownFunc(uiapp, event));
-    uiapp.axes_sag.Colormap = gray(128);
-    setappdata(uiapp.UIFigure, 'cut_slice_sag', cut_slice); % save current cut slice for scrolling
-    uiapp.axes_sag.DataAspectRatioMode = 'manual';
-    uiapp.axes_sag.DataAspectRatio = [img.p.pixdim(3), img.p.pixdim(2), 1];
-
-    uiapp.axes_sag.YLabel.String = 'P';
-    uiapp.axes_sag.YLabel.Color = 'w';
-    uiapp.axes_sag.YLabel.Rotation = 0;
-    uiapp.axes_sag.YLabel.Position(2) = img.dim(3)/2 + uiapp.axes_sag.YLabel.Extent(4)/2;
-    uiapp.axes_sag.YLabel.Position(1) = -4;
-
-    uiapp.axes_sag.Title.String = 'S';
-    uiapp.axes_sag.Title.Color = 'w';
-    uiapp.axes_sag.Title.Position(1:2) = [img.dim(2)/2, 0];
-
-    % axial
-    cut_slice = round(img.dim(3)/2);
-    imagesc(uiapp.axes_axi, rot90(img.p.nii.img(:, :, cut_slice)), 'ButtonDownFcn', @(src, event) sliceButtonDownFunc(uiapp, event));
-    uiapp.axes_axi.Colormap = gray(128);
-    setappdata(uiapp.UIFigure, 'cut_slice_axi', cut_slice); % save current cut slice for scrolling
-    uiapp.axes_axi.DataAspectRatioMode = 'manual';
-    uiapp.axes_axi.DataAspectRatio = [img.p.pixdim(2), img.p.pixdim(1), 1];
-
-    uiapp.axes_axi.YLabel.String = 'L';
-    uiapp.axes_axi.YLabel.Color = 'w';
-    uiapp.axes_axi.YLabel.Rotation = 0;
-    uiapp.axes_axi.YLabel.Position(2) = img.dim(2)/2 + uiapp.axes_axi.YLabel.Extent(4)/2;
-    uiapp.axes_axi.YLabel.Position(1) = -3;
-
-    uiapp.axes_axi.Title.String = 'S';
-    uiapp.axes_axi.Title.Color = 'w';
-    uiapp.axes_axi.Title.Position(1:2) = [img.dim(1)/2, 0];
+    render_slice_axis(uiapp, uiapp.axes_cor, slice_cor, [img.p.pixdim(3), img.p.pixdim(1), 1], [img.dim(1), img.dim(3)], 'L', -4);
+    render_slice_axis(uiapp, uiapp.axes_sag, slice_sag, [img.p.pixdim(3), img.p.pixdim(2), 1], [img.dim(2), img.dim(3)], 'P', -4);
+    render_slice_axis(uiapp, uiapp.axes_axi, slice_axi, [img.p.pixdim(2), img.p.pixdim(1), 1], [img.dim(1), img.dim(2)], 'L', -3);
 
     update_crosschairs(uiapp, img.dim);
+end
+end
+
+function render_slice_axis(uiapp, ax, slice_2d, aspect_ratio, plane_dim, ylabel_str, ylabel_x)
+imagesc(ax, slice_2d, 'ButtonDownFcn', @(src, event) sliceButtonDownFunc(uiapp, event));
+ax.Colormap = gray(128);
+ax.DataAspectRatioMode = 'manual';
+ax.DataAspectRatio = aspect_ratio;
+
+ax.YLabel.String = ylabel_str;
+ax.YLabel.Color = 'w';
+ax.YLabel.Rotation = 0;
+ax.YLabel.Position(2) = plane_dim(2)/2 + ax.YLabel.Extent(4)/2;
+ax.YLabel.Position(1) = ylabel_x;
+
+ax.Title.String = 'S';
+ax.Title.Color = 'w';
+ax.Title.Position(1:2) = [plane_dim(1)/2, 0];
+end
+
+%% Lazy loader with bounded LRU 3D cache and static 2D slice snapshot fallback
+function img = get_loaded_img(uiapp, imgs, img_idx, requireVolume)
+cache = getappdata(uiapp.UIFigure, 'img_cache');
+
+% 1. Hit in 3D LRU cache: promote to most-recently-used and return
+if ismember(img_idx, cache.order)
+    cache.order = [cache.order(cache.order ~= img_idx), img_idx];
+    setappdata(uiapp.UIFigure, 'img_cache', cache);
+    img = cache.data{img_idx};
+    return;
+end
+
+% 2. Hit in static 2D snapshot cache (when 3D volume is not strictly required yet)
+if ~requireVolume && ~isempty(cache.snapshots{img_idx})
+    img = cache.snapshots{img_idx};
+    return;
+end
+
+% 3. Load full 3D volume on demand
+try
+    img = load_single_nii(imgs{img_idx, 1});
+catch ME
+    ea_cprintf('CmdWinWarnings', 'Failed to load NIfTI image:\n%s\n%s\n', imgs{img_idx, 1}.nii_path, ME.message);
+    img = [];
+    return;
+end
+
+% Preserve slice positions if upgrading from an existing static snapshot
+if ~isempty(cache.snapshots{img_idx})
+    snap = cache.snapshots{img_idx};
+    img.cut_slice_cor = snap.cut_slice_cor;
+    img.cut_slice_sag = snap.cut_slice_sag;
+    img.cut_slice_axi = snap.cut_slice_axi;
+    cache.snapshots{img_idx} = [];
+end
+
+% Evict least-recently-used 3D volume into a lightweight 2D snapshot if cache is full
+while numel(cache.order) >= cache.max_size
+    evict_idx = cache.order(1);
+    cache.order(1) = [];
+    if ~isempty(cache.data{evict_idx})
+        cache.snapshots{evict_idx} = create_slice_snapshot(cache.data{evict_idx});
+        cache.data{evict_idx} = [];
+    end
+end
+
+cache.order(end+1) = img_idx;
+cache.data{img_idx} = img;
+setappdata(uiapp.UIFigure, 'img_cache', cache);
+end
+
+function snap = create_slice_snapshot(img)
+snap = struct();
+snap.is_snapshot = true;
+snap.dim = img.dim;
+snap.p = struct('pixdim', img.p.pixdim, 'flip', img.p.flip);
+snap.info_str = img.info_str;
+snap.img_thresholded = img.img_thresholded;
+snap.cut_slice_cor = img.cut_slice_cor;
+snap.cut_slice_sag = img.cut_slice_sag;
+snap.cut_slice_axi = img.cut_slice_axi;
+snap.slice_cor = rot90(squeeze(img.p.nii.img(:, snap.cut_slice_cor, :)));
+snap.slice_sag = rot90(squeeze(img.p.nii.img(snap.cut_slice_sag, :, :)));
+snap.slice_axi = rot90(img.p.nii.img(:, :, snap.cut_slice_axi));
+end
+
+function save_current_slice_state(uiapp)
+current_idx = getappdata(uiapp.UIFigure, 'current_img_idx');
+if isempty(current_idx)
+    return;
+end
+corSliceNr = getappdata(uiapp.UIFigure, 'cut_slice_cor');
+sagSliceNr = getappdata(uiapp.UIFigure, 'cut_slice_sag');
+axiSliceNr = getappdata(uiapp.UIFigure, 'cut_slice_axi');
+if isempty(corSliceNr) || isempty(sagSliceNr) || isempty(axiSliceNr)
+    return;
+end
+cache = getappdata(uiapp.UIFigure, 'img_cache');
+if ~isempty(cache.data{current_idx})
+    cache.data{current_idx}.cut_slice_cor = corSliceNr;
+    cache.data{current_idx}.cut_slice_sag = sagSliceNr;
+    cache.data{current_idx}.cut_slice_axi = axiSliceNr;
+end
+setappdata(uiapp.UIFigure, 'img_cache', cache);
+end
+
+function img = ensure_volume_loaded(uiapp)
+img = getappdata(uiapp.UIFigure, 'img');
+if isempty(img)
+    return;
+end
+if isfield(img, 'is_snapshot') && img.is_snapshot
+    img_idx = getappdata(uiapp.UIFigure, 'current_img_idx');
+    imgs = getappdata(uiapp.UIFigure, 'imgs_meta');
+    img = get_loaded_img(uiapp, imgs, img_idx, true);
+    setappdata(uiapp.UIFigure, 'img', img);
+end
+end
+
+function img = load_single_nii(meta)
+img = meta;
+nii = nii_tool('load', meta.nii_path);
+orig_hdr_dim = nii.hdr.dim;
+
+% Keep only the first 3D volume for 4D+ datasets (e.g., DWI/fMRI)
+if size(nii.img, 4) > 1
+    nii.img = nii.img(:, :, :, 1);
+end
+
+if ~isfloat(nii.img)
+    nii.img = single(nii.img);
+end
+if nii.hdr.scl_slope == 0
+    nii.hdr.scl_slope = 1;
+end
+if nii.hdr.scl_slope ~= 1 || nii.hdr.scl_inter ~= 0
+    nii.img = nii.img * nii.hdr.scl_slope + nii.hdr.scl_inter;
+end
+
+img.p.nii = nii;
+img.p.nii.hdr.dim = orig_hdr_dim;
+img.p.pixdim = nii.hdr.pixdim(2:4);
+img.p.perm = 1:3;
+img.p.flip = false(1, 3);
+dim = orig_hdr_dim(2:4);
+dim(dim < 1 | mod(dim, 1) ~= 0) = 1;
+img.dim = dim;
+
+[img, orient_code, reorient_code] = reorient_to_ras(img);
+
+% Subsample voxels for histogram to avoid duplicating the full 3D array
+num_vox = numel(img.p.nii.img);
+step = max(1, floor(num_vox / 100000));
+sample_vox = img.p.nii.img(1:step:end);
+sample_vox = sample_vox(~isnan(sample_vox) & ~isinf(sample_vox));
+if isempty(sample_vox)
+    sample_vox = 0;
+end
+p50 = median(sample_vox);
+p95 = prctile(sample_vox, 95);
+img.percentile = p95;
+img.img_thresholded = sample_vox(sample_vox >= p50 & sample_vox <= p95);
+if isempty(img.img_thresholded)
+    img.img_thresholded = sample_vox;
+end
+
+img.info_str = build_info_str(img, orient_code, reorient_code);
+img.is_snapshot = false;
+img.cut_slice_cor = round(img.dim(2)/2);
+img.cut_slice_sag = round(img.dim(1)/2);
+img.cut_slice_axi = round(img.dim(3)/2);
+end
+
+function [img, orient_code, reorient_code] = reorient_to_ras(img)
+% Reorient img and hdr to RAS orientation (only for the viewer)
+if img.p.nii.hdr.sform_code
+    M = img.p.nii.hdr.sform_mat(1:3, 1:3)./img.p.pixdim(1:3); % Normalized M
+elseif img.p.nii.hdr.qform_code
+    M = img.p.nii.hdr.qform_mat(1:3, 1:3)./img.p.pixdim(1:3); % Normalized M
+else % Fall back, suppose RAS
+    M = eye(3);
+end
+orient_code = ea_aff2axcodes(M);
+[~, p] = max(abs(M), [], 2); % Calculate permute vector
+reorient_code = p';
+if img.p.nii.hdr.dim(1) > 3 && ndims(img.p.nii.img) > 3 % 4D image compatibility
+    permute_vec = [p', 4:ndims(img.p.nii.img)];
+else
+    permute_vec = p';
+end
+img.p.nii.img = permute(img.p.nii.img, permute_vec);
+M_permuted = M(:, p);
+for i = 1:3
+    if M_permuted(i, i) < 0 % Flip when necessary
+        img.p.nii.img = flip(img.p.nii.img, i);
+        reorient_code(i) = -reorient_code(i);
+    end
+end
+img.dim(1:3) = img.dim(p');
+img.p.nii.hdr.dim(2:4) = img.p.nii.hdr.dim(p'+1);
+img.p.pixdim(1:3) = img.p.pixdim(p');
+if ~all(reorient_code == [1 2 3]) % Add additional info in the bottom right panel
+    reorient_code = sprintf('[%d %d %d]', reorient_code);
+else
+    reorient_code = 'N/A';
+end
+end
+
+function info_str = build_info_str(img, orient_code, reorient_code)
+try
+    time_and_date_ugly = img.p.nii.ext.edata_decoded.AcquisitionDateTime;
+    time_and_date_pretty = sprintf('%s.%s.%s %s:%s', num2str(time_and_date_ugly(7:8)), ...
+        num2str(time_and_date_ugly(5:6)), num2str(time_and_date_ugly(1:4)), ...
+        num2str(time_and_date_ugly(9:10)), num2str(time_and_date_ugly(11:12)));
+catch
+    time_and_date_pretty = 'N/A';
+end
+info_str = sprintf(['Size:\t\t\t[%s x %s x %s x %s]\n', ...
+    'Pixel dimensions:\t[%.2f x %.2f x %.2f]\n', ...
+    'Acquistion date:\t%s\n', ...
+    'Intensity range:\t[%.0f, %.0f]\n', ...
+    'Histogram range:\t[%.0f, %.0f]\n', ...
+    'Flip:\t\t\t\t[%d %d %d]\n', ...
+    'Orientation:\t\t%s\n', ...
+    'RAS reorient code:\t%s'], ...
+    num2str(img.p.nii.hdr.dim(2)),num2str(img.p.nii.hdr.dim(3)), num2str(img.p.nii.hdr.dim(4)), num2str(img.p.nii.hdr.dim(5)), ...
+    img.p.pixdim(1), img.p.pixdim(2), img.p.pixdim(3), ...
+    time_and_date_pretty, ...
+    min(img.p.nii.img(:)), max(img.p.nii.img(:)), ...
+    min(img.img_thresholded), max(img.img_thresholded), ...
+    img.p.flip(1), img.p.flip(2), img.p.flip(3), orient_code, reorient_code);
+
+% if .json has been found, insert this into the info string as well
+if img.json_found == 1
+    info_str = sprintf('%s\n\nInfo found in JSON sidecar:\n', info_str);
+
+    keys = fieldnames(img.json_sidecar);
+    for i = 1:length(keys)
+        try
+            value = img.json_sidecar.(keys{i});
+            if ~ischar(value)
+                value = num2str(value);
+            end
+            info_str = sprintf('%s\n%s:\t%s', info_str, keys{i}, value);
+        end
+    end
 end
 end
 
@@ -900,10 +1103,13 @@ end
 function scroll_nii(uiapp, event)
 
 axesTag = getMousePointerAxes(uiapp.UIFigure, uiapp.RightPanel);
-img = getappdata(uiapp.UIFigure, 'img');
-dim = img.dim;
 
 if ~isempty(axesTag)
+    img = ensure_volume_loaded(uiapp);
+    if isempty(img)
+        return;
+    end
+    dim = img.dim;
     sliceUpdated.cor = 0;
     sliceUpdated.sag = 0;
     sliceUpdated.axi = 0;
@@ -935,7 +1141,7 @@ if ~isempty(axesTag)
                 end
 
             end
-            imagesc(uiapp.axes_cor, rot90(squeeze(img.p.nii.img(:, sliceNr, :, 1))), 'ButtonDownFcn', @(src, event) sliceButtonDownFunc(uiapp, event));
+            imagesc(uiapp.axes_cor, rot90(squeeze(img.p.nii.img(:, sliceNr, :))), 'ButtonDownFcn', @(src, event) sliceButtonDownFunc(uiapp, event));
             setappdata(uiapp.UIFigure, 'cut_slice_cor', sliceNr);
             sliceUpdated.cor = 1;
         case 'sag'
@@ -950,7 +1156,7 @@ if ~isempty(axesTag)
                 end
 
             end
-            imagesc(uiapp.axes_sag, rot90(squeeze(img.p.nii.img(sliceNr, :, :, 1))), 'ButtonDownFcn', @(src, event) sliceButtonDownFunc(uiapp, event));
+            imagesc(uiapp.axes_sag, rot90(squeeze(img.p.nii.img(sliceNr, :, :))), 'ButtonDownFcn', @(src, event) sliceButtonDownFunc(uiapp, event));
             setappdata(uiapp.UIFigure, 'cut_slice_sag', sliceNr);
             sliceUpdated.sag = 1;
     end
@@ -1022,9 +1228,9 @@ end
 
 %% Button down on axes
 function sliceButtonDownFunc(uiapp, event)
-    img = getappdata(uiapp.UIFigure, 'img');
-    dim = img.dim;
+    img = ensure_volume_loaded(uiapp);
     if ~isempty(img)
+        dim = img.dim;
         x = round(event.IntersectionPoint(1));
         y = round(event.IntersectionPoint(2));
         sliceUpdated.cor = 0;
@@ -1032,25 +1238,31 @@ function sliceButtonDownFunc(uiapp, event)
         sliceUpdated.axi = 0;
         switch event.Source.Parent.Tag
             case 'cor'
+                x = min(max(x, 1), dim(1));
+                axiSlice = min(max(dim(3)-y, 1), dim(3));
                 imagesc(uiapp.axes_sag, rot90(squeeze(img.p.nii.img(x, :, :))), 'ButtonDownFcn', @(src, event) sliceButtonDownFunc(uiapp, event));
                 setappdata(uiapp.UIFigure, 'cut_slice_sag', x);
                 sliceUpdated.sag = 1;
-                imagesc(uiapp.axes_axi, rot90(img.p.nii.img(:, :, dim(3)-y)), 'ButtonDownFcn', @(src, event) sliceButtonDownFunc(uiapp, event));
-                setappdata(uiapp.UIFigure, 'cut_slice_axi', dim(3)-y);
+                imagesc(uiapp.axes_axi, rot90(img.p.nii.img(:, :, axiSlice)), 'ButtonDownFcn', @(src, event) sliceButtonDownFunc(uiapp, event));
+                setappdata(uiapp.UIFigure, 'cut_slice_axi', axiSlice);
                 sliceUpdated.axi = 1;
             case 'sag'
+                x = min(max(x, 1), dim(2));
+                axiSlice = min(max(dim(3)-y, 1), dim(3));
                 imagesc(uiapp.axes_cor, rot90(squeeze(img.p.nii.img(:, x, :))), 'ButtonDownFcn', @(src, event) sliceButtonDownFunc(uiapp, event));
                 setappdata(uiapp.UIFigure, 'cut_slice_cor', x);
                 sliceUpdated.cor = 1;
-                imagesc(uiapp.axes_axi, rot90(img.p.nii.img(:, :, dim(3)-y)), 'ButtonDownFcn', @(src, event) sliceButtonDownFunc(uiapp, event));
-                setappdata(uiapp.UIFigure, 'cut_slice_axi', dim(3)-y);
+                imagesc(uiapp.axes_axi, rot90(img.p.nii.img(:, :, axiSlice)), 'ButtonDownFcn', @(src, event) sliceButtonDownFunc(uiapp, event));
+                setappdata(uiapp.UIFigure, 'cut_slice_axi', axiSlice);
                 sliceUpdated.axi = 1;
             case 'axi'
+                x = min(max(x, 1), dim(1));
+                corSlice = min(max(dim(2)-y, 1), dim(2));
                 imagesc(uiapp.axes_sag, rot90(squeeze(img.p.nii.img(x, :, :))), 'ButtonDownFcn', @(src, event) sliceButtonDownFunc(uiapp, event));
                 setappdata(uiapp.UIFigure, 'cut_slice_sag', x);
                 sliceUpdated.sag = 1;
-                imagesc(uiapp.axes_cor, rot90(squeeze(img.p.nii.img(:, dim(2)-y, :))), 'ButtonDownFcn', @(src, event) sliceButtonDownFunc(uiapp, event));
-                setappdata(uiapp.UIFigure, 'cut_slice_cor', dim(2)-y);
+                imagesc(uiapp.axes_cor, rot90(squeeze(img.p.nii.img(:, corSlice, :))), 'ButtonDownFcn', @(src, event) sliceButtonDownFunc(uiapp, event));
+                setappdata(uiapp.UIFigure, 'cut_slice_cor', corSlice);
                 sliceUpdated.cor = 1;
         end
         update_crosschairs(uiapp, dim, sliceUpdated);

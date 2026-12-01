@@ -1,38 +1,30 @@
 function [filename, pathname, extension] = ea_uigetfile(start_path, dialog_title)
+% Pick file(s) using native file dialog with multiselection enabled
 %
 % Syntax: 
 %       [filename, pathname, extension] = ea_uigetfile(start_path, dialog_title)
 
-import javax.swing.JFileChooser;
-
-if nargin == 0 || strcmp(start_path,'') % Allow a null argument.
+if nargin < 1 || isempty(start_path)
     start_path = pwd;
 end
-
-jchooser = javaObjectEDT('javax.swing.JFileChooser', start_path);
-
-jchooser.setFileSelectionMode(JFileChooser.FILES_AND_DIRECTORIES);
-if nargin > 1
-    jchooser.setDialogTitle(dialog_title);
+if nargin < 2 || isempty(dialog_title)
+    dialog_title = 'Select File(s)';
 end
 
-jchooser.setMultiSelectionEnabled(true);
+[files, path] = uigetfile({'*.*', 'All Files (*.*)'}, dialog_title, start_path, 'MultiSelect', 'on');
 
-status = jchooser.showOpenDialog([]);
-
-if status == JFileChooser.APPROVE_OPTION
-    jFile = jchooser.getSelectedFiles();
-    pathname{size(jFile, 1)}=[];
-    for i=1:size(jFile, 1)
-        [pathname{i}, filename{i}, extension{i}] = fileparts(char(jFile(i).getAbsolutePath));
-    end
-
-elseif status == JFileChooser.CANCEL_OPTION
+if isequal(files, 0)
     filename = [];
     pathname = [];
     extension = [];
-else
-    error('Error occured while picking file.');
+    return;
 end
 
-end 
+if ischar(files)
+    files = {files};
+end
+
+fullpaths = fullfile(path, files);
+[pathname, filename, extension] = cellfun(@fileparts, fullpaths, 'UniformOutput', false);
+
+end

@@ -1,4 +1,4 @@
-function dirlist = regexpdir(rootdir, expstr, recursive)
+function dirlist = regexpdir(rootdir, expstr, recursive, basedir)
 % REGEXPDIR Gives a directory listing based on a regular expression
 %    REGEXPDIR(ROOTDIR, REGEXP) gives a directory listing of the directory
 %    ROOTDIR based on the pattern specified by the regular expression
@@ -32,7 +32,7 @@ function dirlist = regexpdir(rootdir, expstr, recursive)
 %==========================================================================
 
 % Check input arguments
-narginchk(2, 3);
+narginchk(2, 4);
 if ~exist('recursive','var')
     recursive = true;
 end
@@ -44,8 +44,7 @@ if ~strcmp(rootdir(length(rootdir)), filesep)
 end
 
 % Remember initial starting directory when traversing.
-persistent basedir;
-if isempty(basedir)
+if nargin < 4 || isempty(basedir)
     basedir = rootdir;
 end
 
@@ -58,7 +57,7 @@ for h = find([dirtree.isdir])
             dirlist = [dirlist; fullfile(rootdir, dirtree(h).name, filesep)];
         end
         if recursive
-            dirlist = [dirlist; regexpdir(fullfile(rootdir, dirtree(h).name, filesep), expstr, recursive)];
+            dirlist = [dirlist; regexpdir(fullfile(rootdir, dirtree(h).name, filesep), expstr, recursive, basedir)];
         end
     end
 end

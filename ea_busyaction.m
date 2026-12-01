@@ -21,117 +21,121 @@ if isa(varargin{2}, 'matlab.ui.control.Image')
     return;
 end
 
-% For legacy figures
+% For figure handles
 try
-    onoff=varargin{1};
-    fighandle=varargin{2};
+    onoff = varargin{1};
+    fighandle = varargin{2};
 
-    if nargin>2
-        pos=varargin{3};
-    else
-        sz=get(fighandle,'Position');
-        pos=[sz(3)-80-10 sz(4)-10-80 50 50];
+    if isempty(fighandle) || ~ishghandle(fighandle)
+        return;
     end
 
-    if ischar(pos)
-        switch pos
-            case 'dbs'
-                sz=get(fighandle,'Position');
-                pos=[sz(3)-50-2 sz(4)-50-2 50 50];
-                onfigtit='Lead DBS (busy...)';
-                offfigtit='Lead DBS';
+    sz = getpixelposition(fighandle);
+    isPresetPos = false;
+
+    if nargin > 2
+        pos = varargin{3};
+    else
+        pos = [sz(3)-80-10 sz(4)-10-80 50 50];
+    end
+
+    if ischar(pos) || (isstring(pos) && isscalar(pos))
+        isPresetPos = true;
+        switch char(pos)
+            case {'dbs', 'lead'}
+                pos = [sz(3)-50-2 sz(4)-50-2 50 50];
+                onfigtit = 'Lead DBS (busy...)';
+                offfigtit = 'Lead DBS';
             case 'coreg'
-                sz=get(fighandle,'Position');
-                pos=[sz(3)-50-2 sz(4)-42-2 50 50];
-                onfigtit='Check Coregistration (busy...)';
-                offfigtit='Check Coregistration';
-            case 'atlcontrol'
-                sz=get(fighandle,'Position');
-                pos=[sz(3)-50+4 sz(4)-50+8 50 50];
-                onfigtit='Atlas Control (busy...)';
-                offfigtit='Atlas Control';
-            case 'cortex_control'
-                sz=get(fighandle,'Position');
-                pos=[sz(3)-50+4 sz(4)-50+8 50 50];
-                onfigtit='Cortex Control (busy...)';
-                offfigtit='Cortex Control';
+                pos = [sz(3)-50-2 sz(4)-42-2 50 50];
+                onfigtit = 'Check Coregistration (busy...)';
+                offfigtit = 'Check Coregistration';
             case 'anatomy'
-                sz=get(fighandle,'Position');
-                pos=[sz(3)-50-2 sz(4)-50-2 50 50];
-                onfigtit='Lead Anatomy (busy...)';
-                offfigtit='Lead Anatomy';
+                pos = [sz(3)-50-2 sz(4)-50-2 50 50];
+                onfigtit = 'Lead Anatomy (busy...)';
+                offfigtit = 'Lead Anatomy';
             case 'mapper'
-                sz=get(fighandle,'Position');
-                pos=[sz(3)-50-2 sz(4)-50-2 50 50];
-                onfigtit='Lead Connectome Mapper (busy...)';
-                offfigtit='Lead Connectome Mapper';
+                pos = [sz(3)-50-2 sz(4)-50-2 50 50];
+                onfigtit = 'Lead Connectome Mapper (busy...)';
+                offfigtit = 'Lead Connectome Mapper';
             case 'connectome'
-                sz=get(fighandle,'Position');
-                pos=[sz(3)-50-2 sz(4)-50-2 50 50];
-                onfigtit='Lead Connectome (busy...)';
-                offfigtit='Lead Connectome';
+                pos = [sz(3)-50-2 sz(4)-50-2 50 50];
+                onfigtit = 'Lead Connectome (busy...)';
+                offfigtit = 'Lead Connectome';
             case 'predict'
-                sz=get(fighandle,'Position');
-                pos=[sz(3)-50-2 sz(4)-50-2 50 50];
-                onfigtit='Lead Predict (busy...)';
-                offfigtit='Lead Predict';
-            case 'or'
-                sz=get(fighandle,'Position');
-                pos=[sz(3)-50-2 sz(4)-50-2 50 50];
-                onfigtit='Lead OR (busy...)';
-                offfigtit='Lead OR';
+                pos = [sz(3)-50-2 sz(4)-50-2 50 50];
+                onfigtit = 'Lead Predict (busy...)';
+                offfigtit = 'Lead Predict';
             case 'acpc'
-                sz=get(fighandle,'Position');
-                pos=[sz(3)-50-2 sz(4)-50-2 50 50];
-                onfigtit='ACPC/MNI-space conversions (busy...)';
-                offfigtit='ACPC/MNI-space conversions';
+                pos = [sz(3)-50-2 sz(4)-50-2 50 50];
+                onfigtit = 'ACPC/MNI-space conversions (busy...)';
+                offfigtit = 'ACPC/MNI-space conversions';
             case 'group'
-                sz=get(fighandle,'Position');
-                pos=[sz(3)-50-5 sz(4)-50 50 50];
-                onfigtit='Lead Group Analysis (busy...)';
-                offfigtit='Lead Group Analysis';
+                pos = [sz(3)-50-5 sz(4)-50 50 50];
+                onfigtit = 'Lead Group Analysis (busy...)';
+                offfigtit = 'Lead Group Analysis';
             case 'reco'
-                sz=get(fighandle,'Position');
-                pos=[sz(3)-50-2 sz(4)-50-2 50 50];
-                onfigtit='Manual reconstruction (busy...)';
-                offfigtit='Manual reconstruction';
+                pos = [sz(3)-50-2 sz(4)-50-2 50 50];
+                onfigtit = 'Manual reconstruction (busy...)';
+                offfigtit = 'Manual reconstruction';
             case 'stim'
-                sz=get(fighandle,'Position');
-                pos=[sz(3)-50 sz(4)-39 50 50];
-                onfigtit='Stimulation Parameters (busy...)';
-                offfigtit='Stimulation Parameters';
+                pos = [sz(3)-50 sz(4)-39 50 50];
+                onfigtit = 'Stimulation Parameters (busy...)';
+                offfigtit = 'Stimulation Parameters';
             case 'wavelet'
-                sz=get(fighandle,'Position');
-                pos=[sz(3)-50-2 sz(4)-50-2 50 50];
-                onfigtit='Wavelet-Based Image Fusion (busy...)';
-                offfigtit='Wavelet-Based Image Fusion';
+                pos = [sz(3)-50-2 sz(4)-50-2 50 50];
+                onfigtit = 'Wavelet-Based Image Fusion (busy...)';
+                offfigtit = 'Wavelet-Based Image Fusion';
             case 'normcheck'
-                sz=get(fighandle,'Position');
-                pos=[sz(3)-50-2 sz(4)-50-2 50 50];
+                pos = [sz(3)-50-2 sz(4)-50-2 50 50];
             case 'normcheckstructures'
-                sz=get(fighandle,'Position');
-                pos=[sz(3)-50-2 sz(4)-50-2 50 50];
-                onfigtit='Check registration of specific structures (busy...)';
-                offfigtit='Check registration of specific structures';
+                pos = [sz(3)-50-2 sz(4)-50-2 50 50];
+                onfigtit = 'Check registration of specific structures (busy...)';
+                offfigtit = 'Check registration of specific structures';
             case 'trajectory'
-                sz=get(fighandle,'Position');
-                pos=[sz(3)-50-2 sz(4)-50-2 50 50];
-                onfigtit='Edit Trajectory (busy...)';
-                offfigtit='Edit Trajectory';
+                pos = [sz(3)-50-2 sz(4)-50-2 50 50];
+                onfigtit = 'Edit Trajectory (busy...)';
+                offfigtit = 'Edit Trajectory';
+            otherwise
+                pos = [sz(3)-50-2 sz(4)-50-2 50 50];
         end
     end
+
+    useWebSpinner = isMatlabVer('>=', [25, 1]) || matlab.ui.internal.isUIFigure(fighandle);
 
     switch onoff
         case 'on'
             if ~exist('onfigtit','var')
-                figtit=get(fighandle,'Name');
-                set(fighandle,'name',[figtit,' (busy...)']);
+                figtit = get(fighandle,'Name');
+                if ~endsWith(figtit, ' (busy...)')
+                    set(fighandle,'Name',[figtit,' (busy...)']);
+                end
             else
-                set(fighandle,'name',onfigtit);
+                set(fighandle,'Name',onfigtit);
             end
 
-            if isMatlabVer('<', [25,1])
-                spinner=getappdata(fighandle,'spinner');
+            if useWebSpinner
+                imgSz = min([26, 26], pos(3:4));
+                imgPos = [pos(1) + round((pos(3) - imgSz(1)) / 2), ...
+                          pos(2) + round((pos(4) - imgSz(2)) / 2), ...
+                          imgSz];
+                if isPresetPos
+                    imgPos(1) = min(imgPos(1), sz(3) - imgSz(1) - 6);
+                    imgPos(2) = min(imgPos(2), sz(4) - imgSz(2) - 6);
+                end
+
+                spinner = getappdata(fighandle, 'spinner');
+                if isempty(spinner) || ~isa(spinner, 'matlab.ui.control.Image') || ~isvalid(spinner)
+                    spinner = uiimage(fighandle);
+                end
+                spinner.Position = imgPos;
+                spinner.ImageSource = fullfile(ea_getearoot, 'icons', 'busy.gif');
+                spinner.Tooltip = 'Busy';
+                spinner.Visible = 'on';
+                setappdata(fighandle, 'spinner', spinner);
+            else
+                spinner = getappdata(fighandle, 'spinner');
+                spinnerContainer = getappdata(fighandle, 'spinnerContainer');
                 if isempty(spinner)
                     iconsClassName = 'com.mathworks.widgets.BusyAffordance$AffordanceSize';
                     iconsSizeEnums = javaMethod('values',iconsClassName);
@@ -141,62 +145,86 @@ try
                     spinner.setPaintsWhenStopped(true);  % default = false
                     spinner.useWhiteDots(false);         % default = false (true is good for dark backgrounds)
                 end
-                ea_javacomponent(spinner.getComponent, pos, fighandle);
+                if isempty(spinnerContainer) || ~ishghandle(spinnerContainer)
+                    [~, spinnerContainer] = ea_javacomponent(spinner.getComponent, pos, fighandle);
+                else
+                    set(spinnerContainer, 'Position', pos, 'Visible', 'on');
+                end
                 spinner.setBusyText('Busy');
                 spinner.start;
-    
-                setappdata(fighandle,'spinner',spinner);
+
+                setappdata(fighandle, 'spinner', spinner);
+                setappdata(fighandle, 'spinnerContainer', spinnerContainer);
             end
 
             % lock mouse pointer in non-dev environment:
             prefs = ea_prefs;
             if ~prefs.env.dev
-                set(fighandle, 'pointer', 'watch');
+                set(fighandle, 'Pointer', 'watch');
             end
 
             drawnow;
 
         case 'off'
             if ~exist('offfigtit','var')
-                figtit=get(fighandle,'Name');
-                set(fighandle,'name',strrep(figtit,' (busy...)', ''));
+                figtit = get(fighandle,'Name');
+                set(fighandle,'Name',strrep(figtit,' (busy...)', ''));
             else
-                set(fighandle,'name',offfigtit);
+                set(fighandle,'Name',offfigtit);
             end
 
-            if isMatlabVer('<', [25,1])
-                spinner=getappdata(fighandle,'spinner');
-                spinner.stop;
-                spinner.setBusyText('Idle');
-                % spinner.getComponent.setVisible(false);
+            spinner = getappdata(fighandle, 'spinner');
+            if useWebSpinner
+                if ~isempty(spinner) && isa(spinner, 'matlab.ui.control.Image') && isvalid(spinner)
+                    spinner.ImageSource = fullfile(ea_getearoot, 'icons', 'idle.png');
+                    spinner.Tooltip = 'Idle';
+                    spinner.Visible = 'on';
+                end
+            else
+                if ~isempty(spinner)
+                    spinner.stop;
+                    spinner.setBusyText('Idle');
+                end
             end
 
             % change mousewheel, too:
-            set(fighandle, 'pointer', 'arrow');
-
+            set(fighandle, 'Pointer', 'arrow');
+            drawnow;
 
             disp('** Process done.');
 
         case 'del'
             if ~exist('offfigtit','var')
-                figtit=get(fighandle,'Name');
-                set(fighandle,'name',strrep(figtit,' (busy...)', ''));
+                figtit = get(fighandle,'Name');
+                set(fighandle,'Name',strrep(figtit,' (busy...)', ''));
             else
-                set(fighandle,'name',offfigtit);
+                set(fighandle,'Name',offfigtit);
             end
 
-            if isMatlabVer('<', [25,1])
-                spinner=getappdata(fighandle,'spinner');
-                spinner.stop;
-                spinner.setBusyText('Idle');
-                spinner.getComponent.setBackground(java.awt.Color(0,0,0));
-                [~, hContainer] = ea_javacomponent(spinner.getComponent, pos, fighandle);
-                delete(hContainer);
-                spinner.getComponent.setVisible(false)
-                setappdata(fighandle,'spinner',[]);
+            spinner = getappdata(fighandle, 'spinner');
+            if useWebSpinner
+                if ~isempty(spinner) && isa(spinner, 'matlab.ui.control.Image') && isvalid(spinner)
+                    delete(spinner);
+                end
+                setappdata(fighandle, 'spinner', []);
+            else
+                spinnerContainer = getappdata(fighandle, 'spinnerContainer');
+                if ~isempty(spinner)
+                    spinner.stop;
+                    spinner.setBusyText('Idle');
+                    spinner.getComponent.setBackground(java.awt.Color(0,0,0));
+                    spinner.getComponent.setVisible(false);
+                end
+                if ~isempty(spinnerContainer) && ishghandle(spinnerContainer)
+                    delete(spinnerContainer);
+                end
+                setappdata(fighandle, 'spinner', []);
+                setappdata(fighandle, 'spinnerContainer', []);
             end
+
             % change mousewheel, too:
-            set(fighandle, 'pointer', 'arrow');
+            set(fighandle, 'Pointer', 'arrow');
+            drawnow;
             disp('** Process done.');
     end
 end

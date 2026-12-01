@@ -323,6 +323,7 @@ class ResultPAM:
             rate_above_thresh = []
 
             activ_target_profile = list(SE_threshold_profile[key].keys())
+            SE_threshold_profile_side[key]["predicted"] = 0
 
             for i in range(len(activ_target_profile)):
 
@@ -339,14 +340,8 @@ class ResultPAM:
 
                 # check if above the threshold
                 if predicted_rates[-1] > target_rates[-1]:
-                    SE_threshold_profile_side[key]["predicted"] = 1
-                    
                     rate_above_thresh.append(predicted_rates[-1])
-                    
-                    #SE_threshold_profile_side[key]["rate"] = predicted_rates[-1]
-                    #break
-                else:
-                    SE_threshold_profile_side[key]["predicted"] = 0
+                    SE_threshold_profile_side[key]["predicted"] = 1
                     
             if rate_above_thresh:
                 SE_threshold_profile_side[key]["avg_rate_above_thresh"] = sum(rate_above_thresh) / len(rate_above_thresh)
@@ -445,8 +440,8 @@ class ResultPAM:
                 if null_symptom_dist[symp_inx] == 0.0:
                     I_hat[symp_inx, 0] = 0.0
                 else:
-                    I_hat[symp_inx, 0] = (null_symptom_dist[symp_inx] - symp_dist[symp_inx]) / \
-                                             null_symptom_dist[symp_inx]
+                    I_hat[symp_inx, 0] = np.maximum((null_symptom_dist[symp_inx] - symp_dist[symp_inx]) / \
+                                             null_symptom_dist[symp_inx],-1)  # bound worsening by -1
 
             estim_symp_improv_dict[symptom] = I_hat[symp_inx, 0]
 

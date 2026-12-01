@@ -17,8 +17,8 @@ elseif nargin==1 && ischar(varargin{1}) % return name of method.
 end
 
 fprintf("\n\nOSS-DBS v2 by J. Zimmermann, J.P. Payonk and K. Butenko\n")
-fprintf("Please cite 'Butenko et al. (2020) 'OSS-DBS: Open-source simulation platform for deep brain stimulation with a comprehensive automated modeling.'\n")
-fprintf("PLoS Comput Biol 16(7), https://doi.org/10.1371/journal.pcbi.1008023'\n\n\n")
+fprintf("Please cite 'Zimmermann et al. (2026) 'OSS-DBS v2: Simulation Platform for Biophysical Modelling of Deep Brain Stimulation.'\n")
+fprintf("medRxiv https://doi.org/10.64898/2026.10.10.26365197'\n\n\n")
 
 % get resultfig handle
 if exist('hFigure', 'var')
@@ -31,45 +31,33 @@ time = datetime('now', 'TimeZone', 'local');
 timezone = time.TimeZone;
 setenv('TZ', timezone);
 
+%% Setup
 % import settings from Lead-DBS GUI
 %options.stimSetMode = 1;
-[settings,S] = ea_prepare_ossdbs(options,S);
-if isfield(options.prefs,'wsl_env') && options.prefs.wsl_env
-    disp("Running OSS-DBS via WSL")
-    disp("Lead-DBS conda packages cannot be used (e.g. SynthSeg and Tensorflow)")
-    settings.use_wsl = true;
-    if strcmp(settings.butenko_segmAlg,'SynthSeg')
-        warningMsg = sprintf("SynthSeg segmentation cannot be used with WSL");
-        ea_warndlg(warningMsg);
-        [varargout{1}, varargout{2}] = ea_exit_genvat_butenko();
-        return
-    elseif settings.optimizer
-        warningMsg = sprintf("Optimizer cannot be currently used with WSL");
-        ea_warndlg(warningMsg);
-        [varargout{1}, varargout{2}] = ea_exit_genvat_butenko();
-        return
-    end
-else
-    settings.use_wsl = false;
-    if isfield(options.prefs,'ext_oss_env') && ~strcmp(options.prefs.ext_oss_env,'None')
-        % use external environment
-        env = ea_ext_env(options.prefs.ext_oss_env);
-        disp("Using the external OSS-DBS environment")
-    else
-        env = ea_conda_env('OSS-DBSv2');
-    end
+%options.trainANN = 1;
+
+[settings,S,env] = ea_prepare_ossdbs(options,S);
+if islogical(settings) && ~settings
+    % if settings were not configured correctly, exit
+    [varargout{1}, varargout{2}] = ea_exit_genvat_butenko();
+    return
 end
 
 % some hardcoded parameters, can be added to the GUI later
-settings.reuse_warped_connectome = 0;  % set to 1 if the connectome was already processed for the given stim. settings
-prepFiles_cluster = 0; % set to 1 if you only want to prep files for cluster comp.
+if isfield(options,'prepFiles_cluster')
+    prepFiles_cluster = options.prepFiles_cluster;
+else
+    prepFiles_cluster = 0; % set to 1 if you only want to prep files for cluster comp.
+end
+postprocess_cluster = 0; % set to 1 if OSS-DBS was already run externally (e.g. on a cluster) and you only want Lead-DBS postprocessing. Mutually exclusive with prepFiles_cluster.
+settings.reuse_warped_connectome = postprocess_cluster;  % always reuse when postprocessing cluster results to preserve fiber-ID consistency with Axon_state_*.mat
+settings.postprocess_cluster = postprocess_cluster;  % gates destructive cleanup in ea_prepare_fibers and ea_save_ossdbs_settings (cluster output must not be wiped)
 true_VTA = 0; % set to 1 to compute classic VAT using axonal grids
-settings.outOfCore = 0; % set to 1 if RAM capacity is exceeded during PAM
-settings.segment_SVD = 0; % requires SynthSeg and certain Docker containers (see ea_svd_segmentation)
 
 % set outputs
 outputPaths = ea_get_oss_outputPaths(options,S);
 
+%% Image Processing
 % segment MRI image
 settings = ea_segment_MRI(options, settings, outputPaths);
 
@@ -142,7 +130,7 @@ for source_index = first_active_source:4
         parameterFile = ea_save_ossdbs_settings(options, S, settings, outputPaths);
     end
 
-    if prepFiles_cluster == 1
+    if prepFiles_cluster == 1 && ~postprocess_cluster
         % now you can run OSS-DBS externally
         [varargout{1}, varargout{2}] = ea_exit_genvat_butenko();
         return
@@ -163,8 +151,11 @@ for source_index = first_active_source:4
         % hemisphere specific data is stored in this subfolder
         outputPaths.HemiSimFolder = [outputPaths.outputDir, filesep, 'OSS_sim_files_', sideCode];
 
-        if ~multiSourceMode(side+1)
-            % not relevant in this case, terminate after one iteration;
+        if ~multiSourceMode(side+1) || settings.postprocess_cluster
+            % not relevant in this case, terminate after one iteration.
+            % For postprocess_cluster, we collapse multisource to single-source
+            % semantics (cluster only ran source 1), so the BIDS filename should
+            % follow single-source convention (no _<source_index> suffix).
             source_use_index = 5;
         else
             source_use_index = source_index;
@@ -201,7 +192,7 @@ for source_index = first_active_source:4
         end
 
         % skip stimSets if not provided for this side
-        if settings.stimSetMode && ~settings.optimizer
+        if settings.stimSetMode && ~settings.optimizer && ~settings.trainANN
             if ~isfile([outputPaths.outputDir,filesep,'Current_protocols_',num2str(side),'.csv'])
                 warning('off', 'backtrace');
                 warning('No stimulation set for %s side! Skipping...\n', sideStr);
@@ -231,6 +222,12 @@ for source_index = first_active_source:4
         end
 
         %% OSS-DBS part (using the corresponding conda environment)
+        if postprocess_cluster
+            % OSS-DBS was already run externally; skip the simulation loop
+            % and go straight to Lead-DBS postprocessing.
+            i = 1;
+            parameterFile_json = [outputPaths.HemiSimFolder, filesep, 'oss-dbs_parameters.json'];
+        else
         for i = 1:settings.N_samples  % mutiple samples if probablistic PAM is used, otherwise 1
 
             if settings.calcAxonActivation
@@ -252,43 +249,61 @@ for source_index = first_active_source:4
 
                 % allocate computational axons on fibers
                 %system(['python ', ea_getearoot, 'ext_libs/OSS-DBS/Axon_Processing/axon_allocation.py ', outputPaths.outputDir,' ', num2str(side), ' ', parameterFile]);
-                
-                if settings.use_wsl 
+
+                if settings.use_wsl
                     [~,cmdout] = vta_runwslcommand(options.prefs.ext_oss_env,['prepareaxonmodel ',vta_windowspathstowsl(outputPaths.outputDir),' --hemi_side ',num2str(side),' --description_file ', vta_windowspathstowsl(parameterFile)])
                 else
-                    env.system(['prepareaxonmodel ',ea_path_helper(outputPaths.outputDir),' --hemi_side ',num2str(side),' --description_file ', ea_path_helper(parameterFile)]);
+                    if settings.use_binaries
+                        system([options.prefs.oss_bin_path,filesep,'prepareaxonmodel ',ea_path_helper(outputPaths.outputDir),' --hemi_side ',num2str(side),' --description_file ', ea_path_helper(parameterFile)])
+                    else
+                        env.system(['prepareaxonmodel ',ea_path_helper(outputPaths.outputDir),' --hemi_side ',num2str(side),' --description_file ', ea_path_helper(parameterFile)])
+                    end
                 end
             end
 
             % prepare OSS-DBS input as oss-dbs_parameters.json
-            if settings.use_wsl 
+            if settings.use_wsl
                 [~,cmdout] = vta_runwslcommand(options.prefs.ext_oss_env,['leaddbs2ossdbs --hemi_side ', num2str(side), ' ', vta_windowspathstowsl(parameterFile), ...
-                    ' --output_path ', vta_windowspathstowsl(outputPaths.HemiSimFolder)])
+                    ' --output_path ', vta_windowspathstowsl(outputPaths.HemiSimFolder)]);
             else
-                env.system(['leaddbs2ossdbs --hemi_side ', num2str(side), ' ', ea_path_helper(parameterFile), ...
-                    ' --output_path ', ea_path_helper(outputPaths.HemiSimFolder)]);
+                if settings.use_binaries
+                    system([options.prefs.oss_bin_path,filesep,'leaddbs2ossdbs --hemi_side ', num2str(side), ' ', ea_path_helper(parameterFile), ...
+                        ' --output_path ', ea_path_helper(outputPaths.HemiSimFolder)]);
+                else
+                    env.system(['leaddbs2ossdbs --hemi_side ', num2str(side), ' ', ea_path_helper(parameterFile), ...
+                        ' --output_path ', ea_path_helper(outputPaths.HemiSimFolder)]);
+                end
             end
             [~,input_name,~] = fileparts(parameterFile);
             parameterFile_json = [outputPaths.HemiSimFolder, filesep, input_name, '.json'];
 
             % run OSS-DBS
-            if settings.use_wsl 
+            if settings.use_wsl
                 [~,cmdout] = vta_runwslcommand(options.prefs.ext_oss_env,['ossdbs ', vta_windowspathstowsl(parameterFile_json)])
             else
-                [~, cmdout] = env.system(['ossdbs ', ea_path_helper(parameterFile_json)]);
+                if settings.use_binaries
+                    [~, cmdout] = system([options.prefs.oss_bin_path,filesep,'ossdbs ', ea_path_helper(parameterFile_json)])
+                else
+                    [~, cmdout] = env.system(['ossdbs ', ea_path_helper(parameterFile_json)])
+                end
             end
-            % detec error related to Bnd_Box
+            % detect error related to Bnd_Box
             if contains(cmdout, 'Bnd_Box is void')
                 disp ('Error "Bnd_Box is void" detected, increasing the dimensions ...');
-                if settings.use_wsl 
+                if settings.use_wsl
                     [~,cmdout] = vta_runwslcommand(options.prefs.ext_oss_env,cell2mat(['python3 ' vta_windowspathstowsl(ea_regexpdir(ea_getearoot, 'BndBoxDimensionsEdits.py')) ' ', vta_windowspathstowsl(parameterFile_json)]))
                     % run OSS-DBS
                     [~,cmdout] = vta_runwslcommand(options.prefs.ext_oss_env,['ossdbs ', vta_windowspathstowsl(parameterFile_json)])
                 else
-                    % increase the Bnd_Box dimensions
-                    env.system(cell2mat(['python ' ea_regexpdir(ea_getearoot, 'BndBoxDimensionsEdits.py') ' ', ea_path_helper(parameterFile_json)]));
+                    % increase the Bnd_Box dimensions and re-run
                     % run OSS-DBS
-                    env.system(['ossdbs ', ea_path_helper(parameterFile_json)])
+                    if settings.use_binaries
+                        system(cell2mat(['python ' ea_regexpdir(ea_getearoot, 'BndBoxDimensionsEdits.py') ' ', ea_path_helper(parameterFile_json)]));
+                        system([options.prefs.oss_bin_path,filesep,'ossdbs ', ea_path_helper(parameterFile_json)])
+                    else
+                        env.system(cell2mat(['python ' ea_regexpdir(ea_getearoot, 'BndBoxDimensionsEdits.py') ' ', ea_path_helper(parameterFile_json)]));
+                        env.system(['ossdbs ', ea_path_helper(parameterFile_json)])
+                    end
                 end
             end
 
@@ -306,12 +321,12 @@ for source_index = first_active_source:4
                 % check if the time domain results is available
                 timeDomainSolution = [outputPaths.HemiSimFolder,filesep,'Results', filesep, 'oss_time_result_PAM.h5'];
                 if ~isfile(timeDomainSolution) && ~settings.stimSetMode
-                    ea_warndlg('OSS-DBS failed to prepare a time domain solution. If RAM consumption exceeded the hardware limit, set settings.outOfCore to 1')
+                    ea_warndlg('OSS-DBS failed to prepare a time domain solution. If RAM consumption exceeded the hardware limit, in Preferences add prefs.outOfCore = true')
                     return
                 end
 
                 if settings.optimizer
-                    if settings.use_wsl 
+                    if settings.use_wsl
                         vta_runwslcommand(options.prefs.ext_oss_env,['python ', vta_windowspathstowsl(ea_getearoot,'ext_libs',filesep,'PathwayTune',filesep,'pam_optimizer.py'),' ', settings.PathwayTune_master_dict, ' ', vta_windowspathstowsl(outputPaths.outputDir), ' ', num2str(side), ' ', vta_windowspathstowsl(parameterFile_json), ' ', num2str(scaling)])
                     else
                         env.system('pip3 install pyswarms');
@@ -323,13 +338,21 @@ for source_index = first_active_source:4
                         if settings.use_wsl
                             [~,cmdout] = vta_runwslcommand(options.prefs.ext_oss_env,['run_pathway_activation ', vta_windowspathstowsl(parameterFile_json), ' --scaling_index ', num2str(i), ' --scaling ', num2str(scaling)])
                         else
-                            env.system(['run_pathway_activation ', ea_path_helper(parameterFile_json), ' --scaling_index ', num2str(i), ' --scaling ', num2str(scaling)]);
+                            if settings.use_binaries
+                                system([options.prefs.oss_bin_path,filesep,'run_pathway_activation ', ea_path_helper(parameterFile_json), ' --scaling_index ', num2str(i), ' --scaling ', num2str(scaling)])
+                            else
+                                env.system(['run_pathway_activation ', ea_path_helper(parameterFile_json), ' --scaling_index ', num2str(i), ' --scaling ', num2str(scaling)])
+                            end
                         end
                     else
                         if settings.use_wsl
                             [~,cmdout] = vta_runwslcommand(options.prefs.ext_oss_env,['run_pathway_activation ',vta_windowspathstowsl(parameterFile_json), ' --scaling ', num2str(scaling)])
                         else
-                            env.system(['run_pathway_activation ', ea_path_helper(parameterFile_json), ' --scaling ', num2str(scaling)]);
+                            if settings.use_binaries
+                                system([options.prefs.oss_bin_path,filesep,'run_pathway_activation ', ea_path_helper(parameterFile_json), ' --scaling ', num2str(scaling)])
+                            else
+                                env.system(['run_pathway_activation ', ea_path_helper(parameterFile_json), ' --scaling ', num2str(scaling)])
+                            end
                         end
                     end
                 end
@@ -338,7 +361,7 @@ for source_index = first_active_source:4
                 ea_delete([outputPaths.HemiSimFolder, filesep, 'Results', filesep,'oss_time_result*'])
             end
 
-            if settings.prob_PAM && settings.stimSetMode    
+            if settings.prob_PAM && settings.stimSetMode
                 % we need to save the results since both modes use
                 % scaling_index
                 act_files = dir_without_dots([outputPaths.HemiSimFolder,filesep,'Results',filesep,'Pathway_status_*']);
@@ -346,12 +369,12 @@ for source_index = first_active_source:4
                 for act_file_inx = 1:length(act_files)
                     % Get the individual filename
                     fileName = act_files(act_file_inx).name;
-                    
+
                     % Skip directories (like '.' and '..')
                     if ~act_files(act_file_inx).isdir
                         sourceFile = fullfile(act_files(act_file_inx).folder, fileName);
                         destFile = fullfile([outputPaths.HemiSimFolder,filesep,'sample_',num2str(i)], fileName);
-                        
+
                         % Perform the copy
                         copyfile(sourceFile, destFile);
                         fprintf('Copied: %s\n', fileName);
@@ -365,17 +388,23 @@ for source_index = first_active_source:4
             end
 
         end
+        end % end of "if postprocess_cluster ... else ... end"
 
         %% Postprocessing in Lead-DBS
 
         % Check if OSS-DBS calculation is finished
-        while ~isfile([outputPaths.HemiSimFolder, filesep, 'success_', sideCode, '.txt']) ...
-                && ~isfile([outputPaths.HemiSimFolder, filesep, 'fail_', sideCode, '.txt'])
-            continue;
+        if ~postprocess_cluster
+            while ~isfile([outputPaths.HemiSimFolder, filesep, 'success_', sideCode, '.txt']) ...
+                    && ~isfile([outputPaths.HemiSimFolder, filesep, 'fail_', sideCode, '.txt'])
+                continue;
+            end
         end
 
-        if settings.prob_PAM && all(~multiSourceMode) && ~settings.stimSetMode
+        if settings.prob_PAM && (all(~multiSourceMode) || settings.postprocess_cluster) && ~settings.stimSetMode
             % convert binary PAM status over uncertain parameter to "probabilistic activations"
+            % NOTE: for postprocess_cluster, we force the single-source aggregator even when
+            % multisource is configured -- the cluster only ran source 1, so multisource OR-merging
+            % is meaningless (and the multisource pipeline destructively consumes Axon_state files).
             ea_get_probab_axon_state([outputPaths.HemiSimFolder,filesep,'Results'],1,settings,side);
         end
 
@@ -384,9 +413,13 @@ for source_index = first_active_source:4
             ea_delete([outputPaths.HemiSimFolder, filesep, 'Results', filesep, 'oss_freq_domain_tmp_PAM.hdf5']);
         end
 
-        if isfile([outputPaths.HemiSimFolder, filesep, 'success_', sideCode, '.txt'])
+        if isfile([outputPaths.HemiSimFolder, filesep, 'success_', sideCode, '.txt']) || postprocess_cluster
             runStatusMultiSource(source_index,side+1) = 1;
-            fprintf('\nOSS-DBS calculation succeeded!\n\n')
+            if postprocess_cluster
+                fprintf('\nRunning Lead-DBS postprocessing on existing OSS-DBS results...\n\n')
+            else
+                fprintf('\nOSS-DBS calculation succeeded!\n\n')
+            end
 
             if settings.prob_PAM && settings.stimSetMode
                 % TBA: Lead-DBS postprocessing for such case
@@ -404,7 +437,7 @@ for source_index = first_active_source:4
                 [stimparams(side+1).VAT.VAT,stimparams(side+1).volume,source_efields{side+1,source_use_index},source_vtas{side+1,source_use_index}] = ea_convert_ossdbs_VTAs(options,settings,side,multiSourceMode,source_use_index,outputPaths);
             end
 
-            if settings.prob_PAM && any(multiSourceMode) && ~settings.stimSetMode
+            if settings.prob_PAM && any(multiSourceMode) && ~settings.stimSetMode && ~settings.postprocess_cluster
                 % for multisource, we will convert in the external loop
                 % we just need to add the source index to the Axon States
                 axonStateFolder = ea_sourceIndex4AxonStates(outputPaths, side, source_use_index);
@@ -435,7 +468,8 @@ for source_index = first_active_source:4
     end
 
     % check only the first source for PAM
-    if all(~multiSourceMode)
+    % (also break for postprocess_cluster -- cluster only ran source 1)
+    if all(~multiSourceMode) || settings.postprocess_cluster
         runStatusMultiSource(2:end,:) = 1;
         break
     end
@@ -455,7 +489,8 @@ for side = 0:1
 end
 
 % special case for multisource probabilistic PAM
-if any(multiSourceMode) && settings.prob_PAM
+% (skipped when postprocessing cluster results -- handled via the single-source path above)
+if any(multiSourceMode) && settings.prob_PAM && ~settings.postprocess_cluster
     ea_get_prob_fiber_states_for_multisource(options,settings,outputPaths,axonStateFolder,resultfig)
 end
 

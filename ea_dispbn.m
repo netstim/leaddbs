@@ -55,5 +55,4 @@ else
     disp('                                                            ');
     disp('                   Toolbox.                            ');
     disp(['                     ',vnum,'                    ']);
-    pause(0.001)
 end

@@ -1,4 +1,4 @@
-function [roll_out] = ea_diode_manual_main(options)
+function ea_diode_manual_main(options)
 %% Determine Orientation for BSCI directed leads from postoperative CT
 % has an unsupervised and a supervised version
 
@@ -16,21 +16,11 @@ else
     error(['No coregistered post-op CT found in folder for patient ' options.subj.subjId])
 end
 
-tol=0.0001; % tolerance of (rounding) difference in qform and sform matrices.
 if isfile(options.subj.preproc.anat.postop.CT)
     ct_org = ea_load_nii(options.subj.preproc.anat.postop.CT);
-    if sum(sum(abs(ct_org.mat-ct_org.private.mat0)))<tol
-        tmat_org = ct_org.mat;
-    else
-        msg = sprintf('Different sForm and qForm matrices found in:\n%s\nPlease select the matrix you want to use.', ct_org.fname);
-        choice = questdlg(msg, 'Warning!','sForm','qForm','sForm');
-        switch choice
-            case 'sForm'
-                tmat_org = ct_org.mat;
-            case 'qForm'
-                tmat_org = ct_org.private.mat0;
-        end
-    end
+    % ea_getrawct2preniimat converts ANTs geometry to SPM world coordinates.
+    % Use that same SPM geometry for voxel sampling and orientation vectors.
+    tmat_org = ct_org.mat;
     ct = ct_org;
 else
     msg = sprintf(['No post-op CT found for patient ' options.subj.subjId '\nScript will run using coregistered CT which may lead to inaccurate results.']);
@@ -61,7 +51,10 @@ try
     else
         ct = ct_reg;
     end
-catch
+catch ME
+    if startsWith(ME.identifier, 'LeadDBS:ANTsImageGeometry')
+        rethrow(ME);
+    end
     json = loadjson(options.subj.coreg.log.method);
     coregMethod = lower(regexprep(json.method.CT, ' \(.*$', ''));
     reg2org = load([options.subj.coreg.transform.CT.forwardBaseName, coregMethod, '.mat']);
@@ -103,7 +96,7 @@ for side = options.elside
     unitvector_mm = (tail_mm - head_mm)/norm(tail_mm - head_mm); % vector along the lead axis with 1mm length
     
     %% launch DiODe for different leads
-    [roll_y,y,~] = ea_diode_manualGUI(side,ct,head_mm,unitvector_mm,tmat_vx2mm,options.elspec);
+    [roll_y,y,solution] = ea_diode_manualGUI(side,ct,head_mm,unitvector_mm,tmat_vx2mm,options.elspec);
     
     if ~isempty(y)
         %% transform y to native space and back
@@ -130,16 +123,22 @@ for side = options.elside
         %% for direct saving into manual reconstruction
         [coords,trajectory,markers]=ea_resolvecoords(reco.native.markers,options);
         ea_save_reconstruction(coords,trajectory,markers,options.elmodel,1,options)
-        
-        % %% for transfering to ea_manualreconstruction
-        yunitv(3) = 0;
-        roll_out = rad2deg(atan2(norm(cross([0 1 0],yunitv)),dot([0 1 0],yunitv)));
-        if markers(side).y(1) > markers(side).head(1) % negative 90 points to right, positive 90 points to left
-            roll_out = - roll_out;
-        end
-        disp(['Corrected roll angle roll = ' num2str(rad2deg(roll_y)) ' deg, has been converted to orientation angle = ' num2str(roll_out) ' for compatibility with ea_mancorupdatescene.'])
-    else
-        roll_out = [];
+        %% save DiODe results in reco
+        load(options.subj.recon.recon,'reco')
+        reco.angles.orientationmethod{options.elside} = 'manualGUI';
+        reco.angles.postop(options.elside) = solution.deg;
+        save(options.subj.recon.recon,'reco')
+        disp(sprintf(['Transformation of angles from postop-image to native space:\n',...
+             'Postop roll = ',num2str(round(reco.angles.postop(options.elside).roll)),'° --> native roll = ',num2str(round(reco.angles.native(options.elside).roll)),'°\n',...
+             'Postop orientation = ',num2str(round(reco.angles.postop(options.elside).orientation)),'° --> native orientation = ',num2str(round(reco.angles.native(options.elside).orientation)),'°']));
+
+        % % %% for transfering to ea_manualreconstruction
+        % yunitv(3) = 0;
+        % roll_out = rad2deg(atan2(norm(cross([0 1 0],yunitv)),dot([0 1 0],yunitv)));
+        % if markers(side).y(1) > markers(side).head(1) % negative 90 points to right, positive 90 points to left
+        %     roll_out = - roll_out;
+        % end
+        % disp(['Corrected roll angle roll = ' num2str(rad2deg(roll_y)) ' deg, has been converted to orientation angle = ' num2str(roll_out) ' for compatibility with ea_mancorupdatescene.'])
     end
     %% methods dump:
     ea_methods(options,...

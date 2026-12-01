@@ -45,8 +45,9 @@ end
 nm=nm(logical(nmind)); % select which shall be performed.
 
 % switch between patient and template cortex
-slicecontroldata = getappdata(gcf);
-if nm==1 && contains(slicecontroldata.templateused,'Patient')
+slicecontroldata = getappdata(resultfig);
+if isscalar(nm) && nm==1 && isfield(slicecontroldata,'templateused') && ...
+        contains(slicecontroldata.templateused,'Patient')
     nm = 0;
 end
 
@@ -134,12 +135,12 @@ end
 tagstr = {'RH','LH'};
 set(0, 'currentfigure', resultfig); hold on
 cortexH{1} = patch('vertices',cortex.Vertices_rh,'faces',cortex.Faces_rh(:,[1 3 2]),...
-    'FaceVertexCData',repmat([0.65 0.65 0.65],[size(cortex.Vertices_rh,1),1]),...
+    'FaceVertexCData',repmat(color,[size(cortex.Vertices_rh,1),1]),...
     'edgecolor','none','FaceAlpha',alpha,'FaceColor','interp',...
     'facelighting', 'gouraud', 'specularstrength', .25,'Tag',tagstr{1});
 
 cortexH{2} = patch('vertices',cortex.Vertices_lh,'faces',cortex.Faces_lh(:,[1 3 2]),...
-    'FaceVertexCData',repmat([0.65 0.65 0.65],[size(cortex.Vertices_lh,1),1]),...
+    'FaceVertexCData',repmat(color,[size(cortex.Vertices_lh,1),1]),...
     'edgecolor','none','FaceAlpha',alpha,'FaceColor','interp',...
     'facelighting', 'gouraud', 'specularstrength', .25,'Tag',tagstr{2});
 
@@ -156,6 +157,7 @@ if ~isempty(files)
             structures{side} = annot(side).colortable.struct_names;
             labelidx{side} = mat2cell((1:length(structures{side}))', ones(1,length(structures{side})));
             annot(side).cdat = get(cortexH{side},'FaceVertexCData');
+            annot(side).adat = zeros(size(cortexH{side}.Vertices,1),1);
             structidx = arrayfun(@(x) find(annot(side).label==annot(side).colortable.table(x,5)),[labelidx{side}{:}],'uni',0);
             labels = cell2mat(arrayfun(@(x) find(x==annot(side).label),annot(side).colortable.table(:,5),'uni',0));
 
@@ -177,8 +179,15 @@ if ~isempty(files)
         setappdata(resultfig, 'cortsurfs', selstate)
 
         atlas = strrep(atlas,'.mat','');
-        cswin = ea_cortexselect(cortex, annot, atlas, colorindex, structures{1}, options, resultfig);
-        set(cswin, 'visible', options.d3.verbose);
-        setappdata(resultfig, 'aswin', cswin);
+        app = ea_cortexselect(cortex, annot, atlas, colorindex, structures{1}, options, resultfig);
+        if isa(app, 'ea_cortexselect') && isvalid(app) && isgraphics(app.UIFigure)
+            cswin = app.UIFigure;
+        else
+            cswin = app;
+        end
+        if isgraphics(cswin)
+            set(cswin, 'Visible', options.d3.verbose);
+            setappdata(resultfig, 'cswin', cswin);
+        end
     end
 end

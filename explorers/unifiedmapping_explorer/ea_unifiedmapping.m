@@ -32,7 +32,9 @@ classdef ea_unifiedmapping < handle
         predictionmodel = 'Linear'; % type of glm used to fit fiber values to actual scores
         showsignificantonly = 0
         alphalevel = 0.05
-        multcompstrategy = 'FDR'; % could be 'Bonferroni'
+        multcompstrategy = 'FDR'; % could be 'Bonferroni', 'Uncorrected', 'Permutation Threshold (Uncorr)', or 'Permutation Threshold (max-statistics)'
+        multcompNperm = 1000 % number of shuffles used by the permutation-based multcompstrategy options (see ea_unified_permutation_nulldist.m / ea_unified_permutation_threshold.m)
+        multcompmaxworkers = 3 % cap on parpool workers for the permutation-threshold parfor loop, if Parallel Computing Toolbox is available
         subscore
         explorerdrawn
         results = struct
@@ -46,6 +48,7 @@ classdef ea_unifiedmapping < handle
         vizmode
         smooth_fp = 0; %for networkmapping, smooth fingerprints
         normalize_fp = 0; %for networkmapping, normalize fingerprints
+        mask_vta_fp = 0; %for networkmapping, remove VTA voxels from fingerprints
         cvmask = 'Gray Matter';
         model='Smoothed'; %for networkmapping
         drawobject = struct % actual streamtube handle
@@ -106,6 +109,7 @@ classdef ea_unifiedmapping < handle
         negBaseColor = [1,1,1] % negative main color
         negcolor = [0.2824,0.6157,0.9725] % negative peak color
         hasResults = false; % results check
+        AdditionalSettingsSavePath = [];
       
     end 
 
@@ -129,16 +133,21 @@ classdef ea_unifiedmapping < handle
             obj.statsettings.doFibers = 1;
             obj.statsettings.outcometype = 'gradual';
             obj.statsettings.stimulationmodel = 'Electric Field';
-            obj.statsettings.efieldmetric = 'Peak'; % if statmetric == ;Correlations / E-fields (Irmen 2020)’, efieldmetric can calculate sum, mean or peak along tracts
-            obj.statsettings.efieldthreshold = 200;
-            obj.statsettings.nanthreshold = 0; % set values below this number to nan on the fly when calculating sweetspot statistics
+            obj.statsettings.efieldmetric = 'Sum'; % if statmetric == ;Correlations / E-fields (Irmen 2020)’, efieldmetric can calculate sum, mean or peak along tracts
+            obj.statsettings.efieldthreshold_spot = 200;
+            obj.statsettings.efieldthreshold_tract = 200;
+            obj.statsettings.efieldthreshold_network = 50;
+            % Optional legacy sweetspot behavior. When empty, subthreshold
+            % values remain explicit zeros rather than being treated as
+            % missing observations.
+            obj.statsettings.nanthreshold = [];
             obj.statsettings.sweetspotresolution = 0.5; % resolution of sweetspot in mm
             obj.statsettings.connthreshold = 20;
             obj.statsettings.statfamily = 'Correlations'; % the
             obj.statsettings.stattest = 'Spearman';
             obj.statsettings.H0 = 'Average';
             obj.calcsettings.selectedTool = 1; %1 = sweetspotmapping, 2 = fiberfiltering, 3 = networkmapping;
-            obj.calcsettings.calcthreshold = 100;
+            obj.calcsettings.calcthreshold = 50;
             obj.calcsettings.switch_connectivity = 1;
             obj.calcsettings.connectivity_type = 1; %1 = vta, 2 = PAM
             obj.calcsettings.functionalresolution = '2 mm'; 
@@ -175,6 +184,7 @@ classdef ea_unifiedmapping < handle
             obj.model = 'Smoothed';
             obj.smooth_fp = 0;
             obj.normalize_fp = 0;
+            obj.mask_vta_fp = 0;
             obj.cvmask = 'Gray Matter';
             obj.fileformatversion=1.2; % new current version with settings to harmonize stats.
             datapath = GetFullPath(datapath);
@@ -194,22 +204,47 @@ classdef ea_unifiedmapping < handle
                 obj.resultfig = resultfig;
 
                 if isfield(obj.M,'pseudoM')
-                    obj.allpatients = obj.M.ROI.list;
-                    obj.patientselection = 1:length(obj.M.ROI.list);
+                    roiList = obj.M.ROI.list;
+                    % Accept pseudoM lists saved as {rightList, leftList}
+                    % and normalize them to the canonical N-patient-by-side
+                    % cell array used by the mapping calculations.
+                    if isrow(roiList) && all(cellfun(@iscell, roiList))
+                        sideLengths = cellfun(@numel, roiList);
+                        if numel(unique(sideLengths)) ~= 1
+                            ea_error(['The nested pseudoM ROI side lists ', ...
+                                'must contain the same number of patients.']);
+                        end
+                        normalizedRoiList = cell(sideLengths(1), numel(roiList));
+                        for side = 1:numel(roiList)
+                            normalizedRoiList(:,side) = roiList{side}(:);
+                        end
+                        obj.M.ROI.list = normalizedRoiList;
+                    end
+
+                    % Rows represent patients; columns represent input sides.
+                    % Keep the patient list one-dimensional even when pseudoM
+                    % supplies separate right/left NIfTIs.
+                    obj.allpatients = obj.M.ROI.list(:,1);
+                    obj.patientselection = 1:size(obj.M.ROI.list,1);
                     obj.M.root = [fileparts(datapath),filesep];
-                    obj.M.patient.list = cell(size(obj.M.ROI.list,1), 1);
+                    obj.M.patient.list = cell(1, size(obj.M.ROI.list,1));
                     for i = 1:size(obj.M.ROI.list,1)
-                        obj.M.patient.list{i,1} = obj.M.ROI.list{i,1};
+                        obj.M.patient.list{1,i} = obj.M.ROI.list{i,1};
                     end
                     obj.M.patient.group=obj.M.ROI.group; % copies
                 else
+                    datasetFolder = regexp(obj.leadgroup, ['(.*)(?=\', filesep, 'derivatives\', filesep, 'leadgroup)'], 'match', 'once');
+                    for i = 1:size(obj.M.patient.list,1)
+                        patient_tag = regexp(obj.M.patient.list{i}, '[^\\/]+$', 'match', 'once');
+                        obj.M.patient.list{i} = fullfile(datasetFolder, 'derivatives', 'leaddbs', patient_tag);
+                    end
                     obj.allpatients = obj.M.patient.list;
                     obj.patientselection = obj.M.ui.listselect;
                 end
                 obj.responsevar = obj.M.clinical.vars{1};
                 obj.responsevarlabel = obj.M.clinical.labels{1};
                 
-            elseif  isfield(U, explorer)  % Saved explorer class loaded
+            elseif  isfield(U, 'explorer')  % Saved explorer class loaded
                 props = properties(U.explorer);
                 for p =  1:length(props) %copy all public properties
                     if ~(strcmp(props{p}, 'analysispath') && ~isempty(obj.analysispath) ...
@@ -223,6 +258,7 @@ classdef ea_unifiedmapping < handle
                 return
             end
 
+            obj.repair_loaded_explorer;
             obj.compat_statmetric; % check and resolve for old statmetric code (which used to be integers)
 
             addlistener(obj,'activateby','PostSet',@activatebychange);
@@ -236,6 +272,13 @@ classdef ea_unifiedmapping < handle
         end
 
         function compat_statmetric(obj)
+        
+            if isempty(obj.statmetric) || ...
+                    (isnumeric(obj.statmetric) && ~isscalar(obj.statmetric)) || ...
+                    iscell(obj.statmetric)
+                return
+            end
+
             if ~ischar(obj.statmetric) % old language used:
                 switch obj.statmetric % 3 was never used
                     case 1
@@ -263,14 +306,14 @@ classdef ea_unifiedmapping < handle
         function calculate(obj)
             % check that this has not been calculated before:
             %first store the rois for automatic calculations
-            if ~isfield(obj.results,'roi')
+            if ~isfield(obj.results,'roi') && ~(obj.calcsettings.connectivity_type == 2)
                 if isfield(obj.M,'pseudoM')
                     vatlist = obj.M.ROI.list;
                 else
                     vatlist = ea_sweetspotmapping_getvats(obj);
                 end
-                for vat=1:length(vatlist)
-                    for side = 1:2
+                for vat=1:size(vatlist,1)
+                    for side = 1:size(vatlist,2)
                         vta_nii = ea_load_nii(vatlist{vat,side});
                         obj.results.roi{vat,side} = vta_nii;
                     end
@@ -292,11 +335,11 @@ classdef ea_unifiedmapping < handle
 
 
                 [AllX,space] = ea_unifiedmapping_exportefieldmap(vatlist,obj);
-                % Apply threshold: set all values below nanthreshold to
-                % NaN, like in fiberfiltering
+                % Apply the calculation threshold while preserving
+                % subthreshold observations as explicit zeros.
                 for i = 1:numel(AllX)
                     if ~isempty(AllX{i})
-                        AllX{i}(AllX{i} < obj.calcsettings.calcthreshold) = nan;
+                        AllX{i}(AllX{i} < obj.calcsettings.calcthreshold) = 0;
                     end
                 end
 
@@ -400,9 +443,14 @@ classdef ea_unifiedmapping < handle
                     vatlist = ea_unified_nm_getvats(obj); 
                 end
                 %TODO:I have removed this from the networkmapping explorer folder and added it to the unified mapping explorer. Please adjust based on the future of the tool. I refrained from making a copy since the name of this script makes sense and would be redundant to change the name
-                [AllX] = ea_unified_nm_calcvals(vatlist, obj.calcsettings.netmap_connectome);
+                [AllX, AllXVTAMasked] = ea_unified_nm_calcvals(vatlist, obj.calcsettings.netmap_connectome, obj.mask_vta_fp);
 
                 obj.results.networkmapping.(ea_unifiedmapping_conn2connid(obj.calcsettings.netmap_connectome)).connval = AllX;
+                if ~isempty(AllXVTAMasked)
+                    obj.results.networkmapping.(ea_unifiedmapping_conn2connid(obj.calcsettings.netmap_connectome)).connval_vtamasked = AllXVTAMasked;
+                elseif obj.mask_vta_fp
+                    obj.mask_vta_fp = 0;
+                end
 
                 % Functional connectome, add spacedef to results
                 if contains(obj.calcsettings.netmap_connectome, ' > ')
@@ -456,7 +504,8 @@ classdef ea_unifiedmapping < handle
                         [~,FilesExist] = ea_unifiedmapping_getlattice(obj);
                     else
                         if isfield(obj.M,'pseudoM')
-                            for entry=1:length(obj.M.ROI.list)
+                            FilesExist = false(size(obj.M.ROI.list));
+                            for entry=1:numel(obj.M.ROI.list)
                                 FilesExist(entry)=exist(obj.M.ROI.list{entry},'file');
                             end
                         else
@@ -501,7 +550,9 @@ classdef ea_unifiedmapping < handle
             connid = (ea_unifiedmapping_conn2connid(obj.calcsettings.fibfilt_connectome));
             [pamlist,~] = ea_unifiedmapping_getpams(obj);
             [fibsvalBin, fibsvalprob,~, ~, ~, fibcell_pam, connFiberInd, totalFibers] = ea_unifiedmapping_calcvals_pam_prob(pamlist, obj, cfile);
+
             obj.results.fiberfiltering.(connid).('PAM_probA').fibsval = fibsvalprob;
+            obj.results.fiberfiltering.(connid).('PAM_Ttest').fibsval = fibsvalBin;
             obj.results.fiberfiltering.(connid).connFiberInd_PAM = connFiberInd;
             obj.results.fiberfiltering.(connid).totalFibers = totalFibers; % total number of fibers in the connectome to work with global indices
             obj.results.fiberfiltering.(connid).('pam_fibers').fibcell= fibcell_pam;
@@ -523,7 +574,10 @@ classdef ea_unifiedmapping < handle
             else
                 [vatlist,~] = ea_unifiedmapping_getvats(obj);
             end
-            [fibsvalBin, fibsvalSum, fibsvalMean, fibsvalPeak, fibsval5Peak, fibcell_efield,  connFiberInd, totalFibers] = ea_fiberfiltering_calcvals(vatlist, cfile, obj.calcsettings.calcthreshold);
+            [fibsvalBin, fibsvalSum, fibsvalMean, fibsvalPeak, ...
+                fibsval5Peak, fibsvalSigmoidPeak, fibcell_efield, ...
+                connFiberInd, totalFibers] = ea_fiberfiltering_calcvals( ...
+                vatlist, cfile, obj.calcsettings.calcthreshold);
             obj.results.fiberfiltering.(connid).('VAT_Ttest').fibsval = fibsvalBin;
             obj.results.fiberfiltering.(connid).connFiberInd_VAT = connFiberInd; % old fiberfiltering files do not have these data and will fail when using pathway atlases
             obj.results.fiberfiltering.(connid).totalFibers = totalFibers; % total number of fibers in the connectome to work with global indices
@@ -532,6 +586,8 @@ classdef ea_unifiedmapping < handle
             obj.results.fiberfiltering.(connid).('efield_mean').fibsval = fibsvalMean;
             obj.results.fiberfiltering.(connid).('efield_peak').fibsval = fibsvalPeak;
             obj.results.fiberfiltering.(connid).('efield_5peak').fibsval = fibsval5Peak;
+            obj.results.fiberfiltering.(connid).('efield_sigmoid_peak').fibsval = ...
+                fibsvalSigmoidPeak;
             obj.results.fiberfiltering.(connid).('plainconn').fibsval = fibsvalBin;
             obj.results.fiberfiltering.(connid).('efield_fibers').fibcell= fibcell_efield;
             % temp. duplicate fibcell, will be fixed in the new explorer
@@ -543,7 +599,7 @@ classdef ea_unifiedmapping < handle
 
         function calculate_on_fibers(obj,cfile)
             connid = (ea_unifiedmapping_conn2connid(obj.calcsettings.fibfilt_connectome));
-            
+
           
             % OSS-DBS E-field should be computed (not just warped!) in this space
             
@@ -561,10 +617,10 @@ classdef ea_unifiedmapping < handle
 
             % define space again
             switch obj.calcsettings.calcspace
-                case 0
-                    space = 'native';
                 case 1
                     space = 'MNI';
+                case 0
+                    space = 'native';
             end
 
             % load e-field projection metrics             
@@ -576,6 +632,10 @@ classdef ea_unifiedmapping < handle
             obj.results.fiberfiltering.(connid).('efield_mean').fibsval = fibsvalMean_magn;
             obj.results.fiberfiltering.(connid).('efield_peak').fibsval = fibsvalPeak_magn;
             obj.results.fiberfiltering.(connid).('efield_5peak').fibsval = fibsval5Peak_magn;
+            sigmoidPeakMagn = cellfun( ...
+                @localSigmoidPreserveZeros, fibsvalPeak_magn, 'Uni', 0);
+            obj.results.fiberfiltering.(connid).('efield_sigmoid_peak').fibsval = ...
+                sigmoidPeakMagn;
             obj.results.fiberfiltering.(connid).('plainconn').fibsval = fibsvalBin_magn;
             obj.results.fiberfiltering.(connid).('efield_fibers').fibcell = fibcell_magn;
             obj.results.fiberfiltering.(connid).('efield_fibers').connFiberInd_VAT = connFiberInd_magn; % old fiberfiltering files do not have these data and will fail when using pathway atlases
@@ -585,6 +645,10 @@ classdef ea_unifiedmapping < handle
             obj.results.fiberfiltering.(connid).('efield_proj_mean').fibsval = fibsvalMean_proj;
             obj.results.fiberfiltering.(connid).('efield_proj_peak').fibsval = fibsvalPeak_proj;
             obj.results.fiberfiltering.(connid).('efield_proj_5peak').fibsval = fibsval5Peak_proj;
+            sigmoidPeakProj = cellfun( ...
+                @localSigmoidPreserveZeros, fibsvalPeak_proj, 'Uni', 0);
+            obj.results.fiberfiltering.(connid).('efield_proj_sigmoid_peak').fibsval = ...
+                sigmoidPeakProj;
             obj.results.fiberfiltering.(connid).('plainconn_proj').fibsval = fibsvalBin_proj;
             obj.results.fiberfiltering.(connid).('efield_proj').fibcell = fibcell_proj;
             obj.results.fiberfiltering.(connid).('efield_proj').connFiberInd_VAT = connFiberInd_proj; % old fiberfiltering files do not have these data and will fail when using pathway atlases
@@ -766,6 +830,223 @@ classdef ea_unifiedmapping < handle
             U = load(obj.leadgroup);
             obj.M = U.M;
             obj.allpatients=obj.M.patient.list;
+            obj.repair_loaded_explorer;
+        end
+
+        function repair_loaded_explorer(obj)
+            % Fill fields that older/shared .explorer files may not carry.
+            if isempty(obj.statmetric)
+                obj.statmetric = nan;
+            end
+            if isempty(obj.statsettings) || ~isstruct(obj.statsettings)
+                obj.statsettings = struct;
+            end
+            if ~isfield(obj.statsettings,'doVoxels') || isempty(obj.statsettings.doVoxels)
+                obj.statsettings.doVoxels = 1;
+            end
+            if ~isfield(obj.statsettings,'doFibers') || isempty(obj.statsettings.doFibers)
+                obj.statsettings.doFibers = 1;
+            end
+            if ~isfield(obj.statsettings,'outcometype') || isempty(obj.statsettings.outcometype)
+                obj.statsettings.outcometype = 'gradual';
+            end
+            if ~isfield(obj.statsettings,'stimulationmodel') || isempty(obj.statsettings.stimulationmodel)
+                obj.statsettings.stimulationmodel = 'Electric Field';
+            end
+            if ~isfield(obj.statsettings,'efieldmetric') || isempty(obj.statsettings.efieldmetric)
+                obj.statsettings.efieldmetric = 'Sum';
+            end
+            if isfield(obj.statsettings, 'efieldthreshold') && ~isempty(obj.statsettings.efieldthreshold)
+                legacyThreshold = obj.statsettings.efieldthreshold;
+            else
+                 legacyThreshold = 200;
+            end
+            if ~isfield(obj.statsettings, 'efieldthreshold_spot') || isempty(obj.statsettings.efieldthreshold_spot)
+                obj.statsettings.efieldthreshold_spot = legacyThreshold;
+            end
+
+            if ~isfield(obj.statsettings,'efieldthreshold_tract') || isempty(obj.statsettings.efieldthreshold_tract)
+                obj.statsettings.efieldthreshold_tract = legacyThreshold;
+            end
+
+            if ~isfield(obj.statsettings,'efieldthreshold_network') || isempty(obj.statsettings.efieldthreshold_network)
+                obj.statsettings.efieldthreshold_network = 50;
+            end
+            
+            if ~isfield(obj.statsettings,'nanthreshold')
+                obj.statsettings.nanthreshold = [];
+            end
+            if ~isfield(obj.statsettings,'sweetspotresolution') || isempty(obj.statsettings.sweetspotresolution)
+                obj.statsettings.sweetspotresolution = 0.5;
+            end
+            if ~isfield(obj.statsettings,'connthreshold') || isempty(obj.statsettings.connthreshold)
+                obj.statsettings.connthreshold = 20;
+            end
+            if ~isfield(obj.statsettings,'statfamily') || isempty(obj.statsettings.statfamily)
+                obj.statsettings.statfamily = 'Correlations';
+            end
+            if ~isfield(obj.statsettings,'stattest') || isempty(obj.statsettings.stattest)
+                obj.statsettings.stattest = 'Spearman';
+            end
+            if ~isfield(obj.statsettings,'H0') || isempty(obj.statsettings.H0)
+                obj.statsettings.H0 = 'Average';
+            end
+
+            if isempty(obj.calcsettings) || ~isstruct(obj.calcsettings)
+                obj.calcsettings = struct;
+            end
+            if ~isfield(obj.calcsettings,'selectedTool') || isempty(obj.calcsettings.selectedTool)
+                obj.calcsettings.selectedTool = 1;
+            end
+            if ~isfield(obj.calcsettings,'calcthreshold') || isempty(obj.calcsettings.calcthreshold)
+                obj.calcsettings.calcthreshold = 50;
+            end
+            if ~isfield(obj.calcsettings,'switch_connectivity') || isempty(obj.calcsettings.switch_connectivity)
+                obj.calcsettings.switch_connectivity = 1;
+            end
+            if ~isfield(obj.calcsettings,'connectivity_type') || isempty(obj.calcsettings.connectivity_type)
+                obj.calcsettings.connectivity_type = 1;
+            end
+            if ~isfield(obj.calcsettings,'functionalresolution') || isempty(obj.calcsettings.functionalresolution)
+                obj.calcsettings.functionalresolution = '2 mm';
+            end
+            if ~isfield(obj.calcsettings,'structuralresolution') || isempty(obj.calcsettings.structuralresolution)
+                obj.calcsettings.structuralresolution = '2 mm';
+            end
+            if ~isfield(obj.calcsettings,'calcmethod') || isempty(obj.calcsettings.calcmethod)
+                obj.calcsettings.calcmethod = 1;
+            end
+            if ~isfield(obj.calcsettings,'calcspace') || isempty(obj.calcsettings.calcspace)
+                obj.calcsettings.calcspace = 1;
+            end
+            if ~isfield(obj.calcsettings,'netmap_connectome') || isempty(obj.calcsettings.netmap_connectome)
+                obj.calcsettings.netmap_connectome = '';
+            end
+            if ~isfield(obj.calcsettings,'fibfilt_connectome') || isempty(obj.calcsettings.fibfilt_connectome)
+                obj.calcsettings.fibfilt_connectome = '';
+            end
+            if ~isfield(obj.calcsettings,'multi_pathways') || isempty(obj.calcsettings.multi_pathways)
+                obj.calcsettings.multi_pathways = 0;
+            end
+
+            if isempty(obj.subscore) || ~isstruct(obj.subscore)
+                obj.subscore = struct;
+            end
+            if ~isfield(obj.subscore,'vars') || isempty(obj.subscore.vars)
+                obj.subscore.vars = {};
+            end
+            if ~isfield(obj.subscore,'labels') || isempty(obj.subscore.labels)
+                obj.subscore.labels = {};
+            end
+            if ~isfield(obj.subscore,'pcavars') || isempty(obj.subscore.pcavars)
+                obj.subscore.pcavars = {};
+            end
+            if ~isfield(obj.subscore,'weights') || isempty(obj.subscore.weights)
+                obj.subscore.weights = [];
+            end
+            if ~isfield(obj.subscore,'colors') || isempty(obj.subscore.colors)
+                obj.subscore.colors{1,1} = ea_color_wes('all');
+                obj.subscore.colors{1,2} = flip(ea_color_wes('all'));
+            end
+            if ~isfield(obj.subscore,'vis') || isempty(obj.subscore.vis)
+                obj.subscore.vis = struct;
+            end
+            if ~isfield(obj.subscore.vis,'showposamount') || isempty(obj.subscore.vis.showposamount)
+                obj.subscore.vis.showposamount = repmat([25,25],10,1);
+            end
+            if ~isfield(obj.subscore.vis,'shownegamount') || isempty(obj.subscore.vis.shownegamount)
+                obj.subscore.vis.shownegamount = repmat([25,25],10,1);
+            end
+            if ~isfield(obj.subscore.vis,'pos_shown') || isempty(obj.subscore.vis.pos_shown)
+                obj.subscore.vis.pos_shown = repmat([0,0],10,1);
+            end
+            if ~isfield(obj.subscore.vis,'neg_shown') || isempty(obj.subscore.vis.neg_shown)
+                obj.subscore.vis.neg_shown = repmat([0,0],10,1);
+            end
+            if ~isfield(obj.subscore,'negvisible') || isempty(obj.subscore.negvisible)
+                obj.subscore.negvisible = zeros(10,1);
+            end
+            if ~isfield(obj.subscore,'posvisible') || isempty(obj.subscore.posvisible)
+                obj.subscore.posvisible = ones(10,1);
+            end
+            if ~isfield(obj.subscore,'splitbysubscore') || isempty(obj.subscore.splitbysubscore)
+                obj.subscore.splitbysubscore = 0;
+            end
+            if ~isfield(obj.subscore,'special_case') || isempty(obj.subscore.special_case)
+                obj.subscore.special_case = 0;
+            end
+
+            if isempty(obj.activated) || ~isstruct(obj.activated)
+                obj.activated = struct;
+            end
+            if ~isfield(obj.activated,'sweetspotmapping')
+                obj.activated.sweetspotmapping = 'Off';
+            end
+            if ~isfield(obj.activated,'fiberfiltering')
+                obj.activated.fiberfiltering = 'Off';
+            end
+            if ~isfield(obj.activated,'networkmapping')
+                obj.activated.networkmapping = 'Off';
+            end
+
+            if isempty(obj.NMviz) || ~isstruct(obj.NMviz)
+                obj.NMviz = struct;
+            end
+            if ~isfield(obj.NMviz,'modelRH') || isempty(obj.NMviz.modelRH)
+                obj.NMviz.modelRH = 1;
+            end
+            if ~isfield(obj.NMviz,'modelLH') || isempty(obj.NMviz.modelLH)
+                obj.NMviz.modelLH = 1;
+            end
+            if isempty(obj.vizmode)
+                obj.vizmode = 'Regions';
+            end
+            if isempty(obj.model)
+                obj.model = 'Smoothed';
+            end
+            if ~iscell(obj.drawvals)
+                obj.drawvals = {};
+            end
+
+            hasM = isstruct(obj.M);
+
+            if hasM && isfield(obj.M,'pseudoM') && ...
+                    isfield(obj.M,'ROI') && isfield(obj.M.ROI,'list')
+                % allpatients tracks patients, not side-specific files.
+                obj.allpatients = obj.M.ROI.list(:,1);
+            end
+
+            if isempty(obj.patientselection) && hasM
+                if isfield(obj.M,'ui') && isfield(obj.M.ui,'listselect') && ~isempty(obj.M.ui.listselect)
+                    obj.patientselection = obj.M.ui.listselect;
+                elseif isfield(obj.M,'patient') && isfield(obj.M.patient,'list')
+                    obj.patientselection = 1:numel(obj.M.patient.list);
+                elseif isfield(obj.M,'ROI') && isfield(obj.M.ROI,'list')
+                    obj.patientselection = 1:size(obj.M.ROI.list,1);
+                end
+            end
+
+            if isempty(obj.allpatients) && hasM
+                if isfield(obj.M,'patient') && isfield(obj.M.patient,'list')
+                    obj.allpatients = obj.M.patient.list;
+                elseif isfield(obj.M,'ROI') && isfield(obj.M.ROI,'list')
+                    obj.allpatients = obj.M.ROI.list;
+                end
+            end
+
+            if hasM && isfield(obj.M,'clinical') && isfield(obj.M.clinical,'labels') && ...
+                    isfield(obj.M.clinical,'vars') && ~isempty(obj.M.clinical.labels)
+                labels = obj.M.clinical.labels;
+                if isempty(obj.responsevarlabel) || ...
+                        ~(ischar(obj.responsevarlabel) || isstring(obj.responsevarlabel)) || ...
+                        ~ismember(obj.responsevarlabel, labels)
+                    obj.responsevarlabel = labels{1};
+                end
+                [isVar, ix] = ismember(obj.responsevarlabel, labels);
+                if (isempty(obj.responsevar) || ~isVar) && isVar
+                    obj.responsevar = obj.M.clinical.vars{ix};
+                end
+            end
         end
 
         function coh = getcohortregressor(obj)
@@ -955,7 +1236,18 @@ classdef ea_unifiedmapping < handle
 
                     fibsval = full(obj.results.fiberfiltering.(ea_unifiedmapping_conn2connid(obj.calcsettings.fibfilt_connectome)).(S.fibsvalType).fibsval);
                 else
-                    fibsval = full(obj.results.fiberfiltering.(ea_unifiedmapping_conn2connid(obj.calcsettings.fibfilt_connectome)).(ea_unifiedmapping_method2methodid(obj)).fibsval);
+                    connid = ea_unifiedmapping_conn2connid( ...
+                        obj.calcsettings.fibfilt_connectome);
+                    if strcmp(obj.statsettings.stimulationmodel, ...
+                            'Sigmoid Field') && ...
+                            obj.calcsettings.connectivity_type ~= 2
+                        fibsval = ...
+                            ea_unifiedmapping_getsigmoidfiberfibsval( ...
+                            obj, connid);
+                    else
+                        fibsval = obj.results.fiberfiltering.(connid).( ...
+                            ea_unifiedmapping_method2methodid(obj)).fibsval;
+                    end
                 end
             else
                 fibsval = {};
@@ -986,6 +1278,10 @@ classdef ea_unifiedmapping < handle
                     training = cvp.training{c};
                     test = cvp.test{c};
                 end
+
+                % remember which patient(s) this fold held out, for the
+                % per-fold significant-fiber report below.
+                heldout{c} = patientsel(test);
 
                 % now do LOO within the training group
                 if obj.nestedLOO
@@ -1042,6 +1338,83 @@ classdef ea_unifiedmapping < handle
                     Predicted_scores(test) = Ihat_voters_prediction(1:end,1); % only one value here atm
                 end
 
+            end
+
+            % Report how many fibers survived significance thresholding
+            % (e.g. permutation-based, uncorrected or max-statistic) for
+            % each cross-validation fold's training-set model.
+            if ~silent && obj.showsignificantonly && strcmp(obj.drawTool,'fiberfiltering') && ...
+                    iscell(val_struct) && ~isempty(val_struct) && isstruct(val_struct{1}) && ...
+                    isfield(val_struct{1},'usedidx') && ~isempty(val_struct{1}.usedidx)
+                nSides = size(val_struct{1}.usedidx,2);
+                nFibersPerFold = nan(cvp.NumTestSets, nSides);
+                for foldidx=1:cvp.NumTestSets
+                    for side=1:nSides
+                        nFibersPerFold(foldidx,side) = numel(val_struct{foldidx}.usedidx{1,side});
+                    end
+                end
+                fprintf('\nFibers kept for the model per fold (significance-thresholded):\n');
+                foldfmt = ['  Fold %0', num2str(numel(num2str(cvp.NumTestSets))), 'd (held out: %s): %s\n'];
+                for foldidx=1:cvp.NumTestSets
+                    heldoutidx = heldout{foldidx};
+                    heldoutlabels = cell(1,numel(heldoutidx));
+                    for hk=1:numel(heldoutidx)
+                        if heldoutidx(hk) >= 1 && heldoutidx(hk) <= numel(obj.M.patient.list)
+                            heldoutlabels{hk} = regexp(obj.M.patient.list{heldoutidx(hk)}, '[^\\/]+$', 'match', 'once');
+                        else
+                            heldoutlabels{hk} = num2str(heldoutidx(hk));
+                        end
+                    end
+                    fprintf(foldfmt, foldidx, strjoin(heldoutlabels, ', '), mat2str(nFibersPerFold(foldidx,:)));
+                end
+                fprintf('  Mean across folds: %s\n', mat2str(round(mean(nFibersPerFold,1))));
+                fprintf('  Min / Max across folds: %s / %s\n\n', mat2str(min(nFibersPerFold,[],1)), mat2str(max(nFibersPerFold,[],1)));
+
+                % Plot each held-out patient's own outcome value against the
+                % fiber count of the fold they were held out of, to check
+                % whether fold-to-fold collapses (e.g. very low counts) track
+                % extreme/outlier response values rather than being noise.
+                try
+                    outcomeperfold = nan(cvp.NumTestSets,1);
+                    for foldidx=1:cvp.NumTestSets
+                        heldoutidx = heldout{foldidx};
+                        heldoutidx = heldoutidx(heldoutidx>=1 & heldoutidx<=size(obj.responsevar,1));
+                        if ~isempty(heldoutidx)
+                            outcomeperfold(foldidx) = mean(obj.responsevar(heldoutidx,1));
+                        end
+                    end
+                    keepfold = isfinite(outcomeperfold);
+                    if nnz(keepfold) >= 3
+                        hfig = figure('Name','Held-out outcome vs. fibers kept per fold','Color','w','NumberTitle','off');
+                        hold on
+                        sidecolors = lines(nSides);
+                        hs = gobjects(1,nSides);
+                        for side=1:nSides
+                            hs(side) = scatter(outcomeperfold(keepfold), nFibersPerFold(keepfold,side), 60, sidecolors(side,:), 'filled');
+                        end
+                        foldnums = find(keepfold);
+                        for fi=1:numel(foldnums)
+                            text(outcomeperfold(foldnums(fi)), max(nFibersPerFold(foldnums(fi),:)), ...
+                                ['  ',num2str(foldnums(fi))], 'FontSize',8);
+                        end
+                        xlabel(strrep(obj.responsevarlabel,'_',' '));
+                        ylabel('Fibers kept for the model (held-out fold)');
+                        legendlabels = arrayfun(@(s) sprintf('Side %d',s), 1:nSides, 'UniformOutput', false);
+                        legend(hs, legendlabels, 'Location','best');
+                        statlines = cell(1,nSides);
+                        for side=1:nSides
+                            [rho,pval] = corr(outcomeperfold(keepfold), nFibersPerFold(keepfold,side), ...
+                                'type','Spearman','rows','pairwise');
+                            statlines{side} = sprintf('Side %d: Spearman r=%.2f, p=%.3f', side, rho, pval);
+                        end
+                        title(['Held-out patient outcome vs. fold fiber count', newline, strjoin(statlines,' | ')], ...
+                            'FontSize',10);
+                        box on
+                        hold off
+                    end
+                catch ME
+                    ea_cprintf('CmdWinWarnings', 'Could not plot held-out outcome vs. fiber count: %s\n', ME.message);
+                end
             end
 
             % check if binary variable and not permutation test
@@ -1425,39 +1798,78 @@ classdef ea_unifiedmapping < handle
             end
         end
 
-        function save(obj)
+        function save(obj, saveas)
+            obj.repair_loaded_explorer;
+
             % Create a temporary object with only the required fields
+            
+            % Get all properties of the object
             explorer = ea_unifiedmapping;
-            Incprops = {'results','calcsettings','leadgroup','ID','M'};
+            Incprops = {'results','calcsettings','statsettings','leadgroup','ID','M', ...
+                'subscore','responsevar','responsevarlabel','patientselection', ...
+                'allpatients','activated','multitractmode','posvisible','negvisible', ...
+                'showposamount','shownegamount','NMviz','vizmode','model'};
             for i = 1:length(Incprops)
                explorer.(Incprops{i}) = obj.(Incprops{i});
             end
-            % Get all properties of the object
-          
-            %This is necessary to match the settings file
-            %only save results in this
-            if isempty(obj.analysispath)
-                [pth,~,~] = fileparts(obj.leadgroup);
-                obj.analysispath=[pth,filesep,'UnifiedMappingExplorer',filesep,obj.ID,'.explorer'];
-                ea_mkdir([pth,filesep,'UnifiedMappingExplorer']);
+
+            % Determine save path
+            if nargin < 2 || isempty(saveas)
+                % Original behaviour: auto-derive path from leadgroup
+                if isempty(obj.analysispath)
+                    [pth,~,~] = fileparts(obj.leadgroup);
+                    obj.analysispath = [pth, filesep, 'UnifiedMappingExplorer', ...
+                                        filesep, obj.ID, '.explorer'];
+                    ea_mkdir([pth, filesep, 'UnifiedMappingExplorer']);
+                end
+                savepath = obj.analysispath;
+            else
+                % Save As: use the user-chosen path, and update analysispath
+                savepath = saveas;
+                obj.analysispath = saveas;
             end
-            rf=obj.resultfig; % need to stash fig handle for saving.
-            rd=obj.drawobject; % need to stash handle of drawing before saving.
-            try % could be figure is already closed.
-                setappdata(rf,['dt_',explorer.ID],rd); % store handle of tract to figure.
+        
+            rf = obj.resultfig;   % stash fig handle before saving
+            rd = obj.drawobject;  % stash drawing handle before saving
+            try
+                setappdata(rf, ['dt_', explorer.ID], rd);
             end
-            
-            save(obj.analysispath,'explorer','-v7.3');
+        
+            save(savepath, 'explorer', '-v7.3');
             saveObjectToJson(obj);
-            obj.resultfig=rf;
-            obj.drawobject=rd;
+            obj.resultfig = rf;
+            obj.drawobject = rd;
+          
+
+            % 
+            % %This is necessary to match the settings file
+            % %only save results in this
+            % if isempty(obj.analysispath)
+            %     [pth,~,~] = fileparts(obj.leadgroup);
+            %     obj.analysispath=[pth,filesep,'UnifiedMappingExplorer',filesep,obj.ID,'.explorer'];
+            %     ea_mkdir([pth,filesep,'UnifiedMappingExplorer']);
+            % end
+            % rf=obj.resultfig; % need to stash fig handle for saving.
+            % rd=obj.drawobject; % need to stash handle of drawing before saving.
+            % try % could be figure is already closed.
+            %     setappdata(rf,['dt_',explorer.ID],rd); % store handle of tract to figure.
+            % end
+            % 
+            % save(obj.analysispath,'explorer','-v7.3');
+            % saveObjectToJson(obj);
+            % obj.resultfig=rf;
+            % obj.drawobject=rd;
         end
 
         function saveObjectToJson(obj)
             % Convert object to a struct (including nested objects)
             
             voxtractsettings = objectToStruct(obj);
-            
+
+            % % % force setselection to be stored as a cell array otherwise json will get
+            % % % it wrong
+            % % voxtractsettings.setselections = struct('type','celllogical', ...
+            % %     'data',{obj.setselections});            
             % Convert struct to JSON
             jsonStr = jsonencode(voxtractsettings, 'PrettyPrint', true);
             %define filepaths
@@ -1479,7 +1891,37 @@ classdef ea_unifiedmapping < handle
             if ~isfolder(DBSMappingfolder)
                 ea_mkdir(DBSMappingfolder)
             end
-            jsonPath=[DBSMappingfolder,filesep,'Settings-',obj.ID,'_conn-',conn_val,'.json'];
+
+            % check for custom save path
+            if isprop(obj, 'AdditionalSettingsSavePath') && ...
+                    ~isempty(obj.AdditionalSettingsSavePath)
+                customPath = obj.AdditionalSettingsSavePath;
+                % enforce .json extension
+                [folder, name, ext] = fileparts(customPath);
+                name = ['Settings-', name];
+                if isempty(ext)
+                    ext = '.json';
+                end
+            
+                if ~strcmpi(ext, '.json')
+                    error('AdditionalSettingsSavePath must point to a .json file');
+                end
+
+                % if no folder provided, use DBSMappingfolder
+                if isempty(folder)
+                    folder = DBSMappingfolder;
+                end
+            
+                jsonPath = fullfile(folder, [name ext]);
+            
+            else
+                % default behavior
+                jsonPath = fullfile(DBSMappingfolder, ...
+                    ['Settings-', obj.ID, '.json']);
+            end
+
+            % jsonPath=[DBSMappingfolder,filesep,'Settings-',obj.ID,'_conn-',conn_val,'.json'];
+            % 
             % Write JSON to a file
             fileID = fopen(jsonPath, 'w');
             if fileID == -1
@@ -1519,6 +1961,7 @@ classdef ea_unifiedmapping < handle
         end
 
         function draw(obj)
+            obj.repair_loaded_explorer;
             
             if ~isfield(obj.activated,'sweetspotmapping')
                 obj.activated.sweetspotmapping='Off';
@@ -1591,6 +2034,20 @@ classdef ea_unifiedmapping < handle
         end
     end
     methods (Static)
+        function obj = loadobj(obj)
+            if isstruct(obj)
+                saved = obj;
+                obj = ea_unifiedmapping;
+                fields = fieldnames(saved);
+                for f = 1:numel(fields)
+                    if isprop(obj, fields{f})
+                        obj.(fields{f}) = saved.(fields{f});
+                    end
+                end
+            end
+            obj.repair_loaded_explorer;
+        end
+
         function changeevent(~,event)
             update_trajectory(event.AffectedObject,event.Source.Name);
         end
@@ -1696,6 +2153,18 @@ else
     desc = 'negative';
 end
 end
+
+function sigmoidValues = localSigmoidPreserveZeros(values)
+% Transform calculated fiber values without converting structural zeros.
+sigmoidValues = sparse(size(values, 1), size(values, 2));
+nonzeroIndex = find(values);
+if ~isempty(nonzeroIndex)
+    sigmoidValues(nonzeroIndex) = ...
+        ea_unified_probabilityActivationFunction( ...
+        full(values(nonzeroIndex)));
+end
+end
+
 function fibers=ea_fibcell2fibmat(fibers)
 [idx,~]=cellfun(@size,fibers);
 fibers=cell2mat(fibers);
@@ -1709,4 +2178,3 @@ for id=idx'
 end
 fibers=[fibers,idxv];
 end
-

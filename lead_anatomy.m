@@ -58,10 +58,8 @@ handles.callingfunction = 'lead_anatomy';
 % add recentpatients patients...
 ea_initrecent(handles, 'patients');
 earoot=ea_getearoot;
-if ~isdeployed
-    addpath(genpath(earoot));
-    rmpath(genpath([earoot,'.git']));
-    rmpath(genpath([earoot,'release']));
+if ~isdeployed && ~contains(path, fullfile(earoot, 'helpers'))
+    ea_setpath;
 end
 
 % for now disable space dropdown
