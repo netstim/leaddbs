@@ -12,13 +12,15 @@ elseif ~isdeployed
     if isfile(cacheFile)
         try
             c = jsondecode(fileread(cacheFile));
+            webNum = NaN;
             if isfield(c, 'webVersion') && ~isempty(c.webVersion)
                 webNum = ea_parse_vsn_num(c.webVersion);
                 if ~isnan(webNum)
                     vcheck = (local < webNum);
                 end
             end
-            if isfield(c, 'checkedAtEpoch') && isnumeric(c.checkedAtEpoch) && isscalar(c.checkedAtEpoch)
+            if ~isnan(webNum) && local <= webNum && ...
+                    isfield(c, 'checkedAtEpoch') && isnumeric(c.checkedAtEpoch) && isscalar(c.checkedAtEpoch)
                 nowEpoch = posixtime(datetime('now', 'TimeZone', 'UTC'));
                 if (nowEpoch - c.checkedAtEpoch) >= 0 && (nowEpoch - c.checkedAtEpoch) < 86400
                     needRefresh = false;
@@ -151,8 +153,8 @@ if isempty(version) || strcmp(version, 'Unknown')
 end
 parts = ea_strsplit(version, '.');
 joined = ea_strjoin(cellfun(@(x) num2str(str2double(x), '%02d'), parts, 'UniformOutput', 0), '');
-if numel(joined) == 6
-    joined = [joined, '00'];
+if numel(joined) < 8
+    joined = [joined, repmat('0', 1, 8 - numel(joined))];
 end
 num = str2double(joined);
 

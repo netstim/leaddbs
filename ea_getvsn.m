@@ -25,10 +25,9 @@ switch com
             end
         end
         if num && ~strcmp(version,'Unknown')
-
             version = ea_strjoin(cellfun(@(x) num2str(str2double(x),'%02d'), ea_strsplit(version,'.'),'UniformOutput',0),'');
-            if numel(version) == 6
-                version = [version, '00'];
+            if numel(version) < 8
+                version = [version, repmat('0', 1, 8 - numel(version))];
             end
             version = str2double(version);
         end
@@ -39,8 +38,8 @@ switch com
             fclose(vfid);
             if num
                 version = ea_strjoin(cellfun(@(x) num2str(str2double(x),'%02d'), ea_strsplit(version,'.'),'UniformOutput',0),'');
-                if numel(version) == 6
-                    version = [version, '00'];
+                if numel(version) < 8
+                    version = [version, repmat('0', 1, 8 - numel(version))];
                 end
                 version = str2double(version);
             end
