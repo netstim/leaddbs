@@ -37,16 +37,8 @@ elseif ~isdeployed
     end
 end
 
-if ~strcmp(handles.prod,'dbs_connectome')
-    try
-        webopts=weboptions('Timeout',5);
-        webread('https://www.lead-dbs.org/release/stats.php','id',handles.prod,'ver',['R',version('-release')],webopts);
-    catch
-        try
-            urlread(['https://www.lead-dbs.org/release/stats.php?id=',handles.prod,'&ver=R', version('-release')],'Timeout',5);
-        catch
-        end
-    end
+if ~strcmp(handles.prod, 'dbs_connectome')
+    ea_schedule_async_stats(handles.prod);
 end
 
 if ~isfield(options.prefs,'firstrun') % first run.
@@ -180,5 +172,34 @@ try
             set(handles.updatebutn, 'Visible', 'off');
         end
     end
+catch
+end
+
+
+function ea_schedule_async_stats(prodId)
+try
+    relVer = ['R', version('-release')];
+    t = timer('ExecutionMode', 'singleShot', ...
+        'StartDelay', 2.0, ...
+        'ObjectVisibility', 'off', ...
+        'TimerFcn', @(~, ~) ea_start_bg_stats_send(prodId, relVer), ...
+        'StopFcn', @(tObj, ~) delete(tObj), ...
+        'ErrorFcn', @(~, ~) []);
+    start(t);
+catch
+end
+
+
+function ea_start_bg_stats_send(prodId, relVer)
+try
+    parfeval(backgroundPool, @ea_send_stats, 0, prodId, relVer);
+catch
+end
+
+
+function ea_send_stats(prodId, relVer)
+try
+    webopts = weboptions('Timeout', 5);
+    webread('https://www.lead-dbs.org/release/stats.php', 'id', prodId, 'ver', relVer, webopts);
 catch
 end

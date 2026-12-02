@@ -37,16 +37,8 @@ elseif ~isdeployed
     end
 end
 
-% if ~strcmp(handles.prod,'dbs_connectome')
-%     try
-%         webopts=weboptions('Timeout',5);
-%         webread('https://www.lead-dbs.org/release/stats.php','id',handles.prod,'ver',['R',version('-release')],webopts);
-%     catch
-%         try
-%             urlread(['https://www.lead-dbs.org/release/stats.php?id=',handles.prod,'&ver=R', version('-release')],'Timeout',5);
-%         catch
-%         end
-%     end
+% if ~strcmp(handles.prod, 'dbs_connectome')
+%     ea_schedule_async_stats(handles.prod);
 % end
 
 if ~isfield(options.prefs,'firstrun') % first run.
@@ -73,7 +65,7 @@ if ~isfield(options.prefs,'firstrun') % first run.
 
     % check dataset isntallation
     if ~exist([ea_space,'bb.nii'], 'file')
-       ea_cprintf('CmdWinWarnings', ['\nIt seems that you don''t have LEAD dataset installed.\n' ...
+        ea_cprintf('CmdWinWarnings', ['\nIt seems that you don''t have LEAD dataset installed.\n' ...
                  'You can either install it via ''Install'' --> ''Redownload Data Files'' menu,\n' ...
                  'or download it from https://www.lead-dbs.org/release/download.php?id=data_pcloud or\n' ...
                  'https://www.lead-dbs.org/release/download.php?id=data_onedrive and then extract it into LEAD folder.\n\n']);
@@ -180,5 +172,34 @@ try
             set(handles.updatebutn, 'Visible', 'off');
         end
     end
+catch
+end
+
+
+function ea_schedule_async_stats(prodId)
+try
+    relVer = ['R', version('-release')];
+    t = timer('ExecutionMode', 'singleShot', ...
+        'StartDelay', 2.0, ...
+        'ObjectVisibility', 'off', ...
+        'TimerFcn', @(~, ~) ea_start_bg_stats_send(prodId, relVer), ...
+        'StopFcn', @(tObj, ~) delete(tObj), ...
+        'ErrorFcn', @(~, ~) []);
+    start(t);
+catch
+end
+
+
+function ea_start_bg_stats_send(prodId, relVer)
+try
+    parfeval(backgroundPool, @ea_send_stats, 0, prodId, relVer);
+catch
+end
+
+
+function ea_send_stats(prodId, relVer)
+try
+    webopts = weboptions('Timeout', 5);
+    webread('https://www.lead-dbs.org/release/stats.php', 'id', prodId, 'ver', relVer, webopts);
 catch
 end
