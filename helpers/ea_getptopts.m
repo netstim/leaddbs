@@ -489,10 +489,6 @@ if contains(directory, ['derivatives', filesep, 'leaddbs'])
         % DWI-derived FA, which carries the B0 transform, replaces it.
         hasOtherFa = isfield(options.subj.coreg.anat.preop, 'fa') && ...
             ~strcmp(options.subj.coreg.anat.preop.fa, faCoregPath);
-        if hasOtherFa && isfile(faCoregPath)
-            fprintf('Using the DWI-derived FA (B0 transform) for coregistration checks instead of %s\n', ...
-                options.subj.coreg.anat.preop.fa);
-        end
 
         if isfile(faCoregPath) && (~isfield(options.subj.coreg.anat.preop, 'fa') || hasOtherFa)
             faPreprocessedPath = fullfile(options.subj.subjDir, options.prefs.fa);
