@@ -6,7 +6,7 @@ releaseDir = fullfile(ea_getearoot, 'programmer', 'app', 'release');
 currentOS = ea_getarch;
 zipFile = fullfile(releaseDir, ['LeadDBSProgrammer_', currentOS, '.zip']);
 
-latestVersion = 'v0.1.3-alpha';
+latestVersion = 'v0.1.4-alpha';
 try
     installedVersion = loadjson(fullfile(ea_prefsdir, 'Programmer', 'version.json')).version;
 catch
