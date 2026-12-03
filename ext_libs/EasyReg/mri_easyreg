@@ -14,7 +14,7 @@ import nibabel as nib
 from scipy.ndimage import gaussian_filter, binary_dilation, binary_erosion, distance_transform_edt, binary_fill_holes
 from scipy.ndimage import label as scipy_label
 
-device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
+device = torch.device('cpu')
 
 import tensorflow as tf
 from tensorflow import keras
@@ -298,8 +298,6 @@ def main():
         pred = model.predict([Rlin.detach().cpu().numpy()[np.newaxis, ..., np.newaxis], Flin.detach().cpu().numpy()[np.newaxis, ..., np.newaxis]])
         del model
         keras.backend.clear_session()
-        if device.type == 'cuda':
-            torch.cuda.empty_cache()
 
         r2f_field = torch.tensor(np.squeeze(pred[0]), device=device)
         f2r_field = torch.tensor(np.squeeze(pred[1]), device=device)
