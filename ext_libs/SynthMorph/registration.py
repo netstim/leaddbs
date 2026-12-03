@@ -2,6 +2,8 @@ import os
 import h5py
 import numpy as np
 import surfa as sf
+
+os.environ['TF_USE_LEGACY_KERAS'] = '1'
 import tensorflow as tf
 import voxelmorph as vxm
 

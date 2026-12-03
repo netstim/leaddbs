@@ -7,13 +7,13 @@ import time
 import numpy as np
 import argparse
 import nibabel as nib
-import surfa as sf
 from datetime import timedelta
 from scipy.ndimage import gaussian_filter
 from scipy.interpolate import RegularGridInterpolator
 
 # set tensorflow logging
 os.environ['TF_CPP_MIN_LOG_LEVEL'] = '3'
+os.environ['TF_USE_LEGACY_KERAS'] = '1'
 
 import tensorflow as tf
 from tensorflow import keras
@@ -27,6 +27,18 @@ models_home = synthsr_models.models_dir
 # ================================================================================================
 #                                         Main Entrypoint
 # ================================================================================================
+
+def batch_normalization(axis, name, tensor):
+    major, minor, patch = (int(x) for x in tf.__version__.split(".")[:3])
+    if (os.getenv("TF_USE_LEGACY_KERAS")):
+        return keras.layers.BatchNormalization(axis=axis, name=name, fused=False)(tensor)
+    else:    
+        if (major, minor) <= (2, 13):
+            # Old behavior requires fused=False
+            return keras.layers.BatchNormalization(axis=axis, name=name, fused=False)(tensor)
+        else:
+            # New behavior (fused argument removed)
+            return keras.layers.BatchNormalization(axis=axis, name=name)(tensor)
 
 
 def main():
@@ -109,7 +121,7 @@ def predict(path_images,
     '''
 
     if path_model is None:
-        sf.system.fatal("A model file is necessary")
+        raise RuntimeError("A model file is necessary")
 
     # prepare input/output filepaths
     path_images, path_predictions = prepare_output_files(path_images, path_predictions)
@@ -159,7 +171,7 @@ def predict(path_images,
 
         # postprocessing
         try:
-            pred = postprocess(pred, pad_idx, aff, disable_sharpening)
+            pred = postprocess(pred.clip(0,128), pad_idx, aff, disable_sharpening)
         except Exception as e:
             print('\nthe following problem occured when postprocessing prediction for image %s :' % path_image)
             print(e)
@@ -212,9 +224,9 @@ def prepare_output_files(path_images, path_predictions):
 
     # check inputs
     if path_images is None:
-        sf.system.fatal('please specify an input file/folder (--i)')
+        raise RuntimeError('please specify an input file/folder (--i)')
     if path_predictions is None:
-        sf.system.fatal('please specify an output file/folder (--o)')
+        raise RuntimeError('please specify an output file/folder (--o)')
 
     # convert path to absolute paths
     path_images = os.path.abspath(path_images)
@@ -225,13 +237,13 @@ def prepare_output_files(path_images, path_predictions):
 
         # input images
         if not os.path.isfile(path_images):
-            sf.system.fatal('provided text file containing paths of input images does not exist' % path_images)
+            raise RuntimeError('provided text file containing paths of input images does not exist' % path_images)
         with open(path_images, 'r') as f:
             path_images = [line.replace('\n', '') for line in f.readlines() if line != '\n']
 
         # predictions
         if path_predictions[-4:] != '.txt':
-            sf.system.fatal('if path_images given as text file, so must be the output predictions')
+            raise RuntimeError('if path_images given as text file, so must be the output predictions')
         with open(path_predictions, 'r') as f:
             path_predictions = [line.replace('\n', '') for line in f.readlines() if line != '\n']
 
@@ -240,15 +252,15 @@ def prepare_output_files(path_images, path_predictions):
 
         # input images
         if os.path.isfile(path_images):
-            sf.system.fatal('Extension not supported for %s, only use: .nii.gz, .nii, .mgz, or .npz' % path_images)
+            raise RuntimeError('Extension not supported for %s, only use: .nii.gz, .nii, .mgz, or .npz' % path_images)
         path_images = list_images_in_folder(path_images)
 
         # predictions
         if path_predictions[-4:] == '.txt':
-            sf.system.fatal('path_predictions can only be given as text file when path_images is.')
+            raise RuntimeError('path_predictions can only be given as text file when path_images is.')
         if (path_predictions[-7:] == '.nii.gz') | (path_predictions[-4:] == '.nii') | \
                 (path_predictions[-4:] == '.mgz') | (path_predictions[-4:] == '.npz'):
-            sf.system.fatal('Output folders cannot have extensions: .nii.gz, .nii, .mgz, or .npz, had %s' % path_predictions)
+            raise RuntimeError('Output folders cannot have extensions: .nii.gz, .nii, .mgz, or .npz, had %s' % path_predictions)
         mkdir(path_predictions)
         path_predictions = [os.path.join(path_predictions, os.path.basename(image)).replace('.nii', '_synthsr.nii')
                             for image in path_images]
@@ -260,12 +272,12 @@ def prepare_output_files(path_images, path_predictions):
 
         # input images
         if not os.path.isfile(path_images):
-            sf.system.fatal("file does not exist: %s \nplease make sure the path and the extension are correct" % path_images)
+            raise RuntimeError("file does not exist: %s \nplease make sure the path and the extension are correct" % path_images)
         path_images = [path_images]
 
         # predictions
         if path_predictions[-4:] == '.txt':
-            sf.system.fatal('path_predictions can only be given as text file when path_images is.')
+            raise RuntimeError('path_predictions can only be given as text file when path_images is.')
         if ('.nii.gz' not in path_predictions) & ('.nii' not in path_predictions) & \
                 ('.mgz' not in path_predictions) & ('.npz' not in path_predictions):
             mkdir(path_predictions)
@@ -285,11 +297,11 @@ def preprocess(path_image, ct_mode, n_levels=5):
     # read image and corresponding info
     im, _, aff, n_dims, n_channels, h, _ = get_volume_info(path_image, True)
     if n_dims < 3:
-        sf.system.fatal('input should have 3 dimensions, had %s' % n_dims)
+        raise RuntimeError('input should have 3 dimensions, had %s' % n_dims)
     elif n_dims == 4 and n_channels == 1:
         im = im[..., 0]
     elif n_dims > 3:
-        sf.system.fatal('input should have 3 dimensions, had %s' % n_dims)
+        raise RuntimeError('input should have 3 dimensions, had %s' % n_dims)
     elif n_channels > 1:
         print('WARNING: detected more than 1 channel, only keeping the first channel.')
         im = im[..., 0]
@@ -319,7 +331,7 @@ def build_model(model_file):
     Builds keras unet model.
     '''
     if not os.path.isfile(model_file):
-        sf.system.fatal("The provided model path does not exist.")
+        raise RuntimeError("The provided model path does not exist.")
 
     # build UNet
     net = unet(nb_features=24,
@@ -537,7 +549,7 @@ def conv_enc(nb_features,
 
         if batch_norm is not None:
             name = '%s_bn_down_%d' % (prefix, level)
-            last_tensor = keras.layers.BatchNormalization(axis=batch_norm, name=name, fused=False)(last_tensor)
+            last_tensor = batch_normalization(batch_norm, name, last_tensor)
 
         # max pool if we're not at the last level
         if level < (nb_levels - 1):
@@ -597,7 +609,12 @@ def conv_dec(nb_features,
     else:
         input_tensor = input_model.input
         last_tensor = input_model.output
-        input_shape = last_tensor.shape.as_list()[1:]
+        if isinstance(last_tensor, list):
+            last_tensor = last_tensor[0]
+        #CR input_shape = last_tensor.shape.as_list()[1:]
+        input_shape = list(last_tensor.shape)[1:]
+
+
 
     # vol size info
     ndims = len(input_shape) - 1
@@ -672,7 +689,7 @@ def conv_dec(nb_features,
 
         if batch_norm is not None:
             name = '%s_bn_up_%d' % (prefix, level)
-            last_tensor = keras.layers.BatchNormalization(axis=batch_norm, name=name, fused=False)(last_tensor)
+            last_tensor = batch_normalization(batch_norm, name, last_tensor)
 
     # Compute likelyhood prediction (no activation yet)
     name = '%s_likelihood' % prefix
@@ -1203,7 +1220,7 @@ def align_volume_to_ref(volume, aff, aff_ref=None, return_aff=False, n_dims=None
         if ras_axes_flo[i] != ras_axes_ref[i]:
             new_volume = np.swapaxes(new_volume, ras_axes_flo[i], ras_axes_ref[i])
             swapped_axis_idx = np.where(ras_axes_flo == ras_axes_ref[i])
-            ras_axes_flo[swapped_axis_idx], ras_axes_flo[i] = ras_axes_flo[i], ras_axes_flo[swapped_axis_idx]
+            ras_axes_flo[swapped_axis_idx[0][0]], ras_axes_flo[i] = ras_axes_flo[i], ras_axes_flo[swapped_axis_idx[0][0]]
 
     # align directions
     dot_products = np.sum(aff_flo[:3, :3] * aff_ref[:3, :3], axis=0)

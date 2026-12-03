@@ -34,6 +34,11 @@ if isfield(opts, 'csf') && ~opts.csf
     synthstrip_cmd = [synthstrip_cmd, '--no-csf'];
 end
 
+[gpuStatus, ~] = condaenv.system('python -c "import torch, sys; sys.exit(0 if torch.cuda.is_available() else 1)"');
+if gpuStatus == 0
+    synthstrip_cmd = [synthstrip_cmd, '-g'];
+end
+
 status = condaenv.system(strjoin(synthstrip_cmd, ' '));
 if status ~= 0
     ea_error('SynthStrip failed!', showdlg=false, simpleStack=true);
