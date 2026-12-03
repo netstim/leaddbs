@@ -2,6 +2,9 @@ import os
 import h5py
 import numpy as np
 import surfa as sf
+
+os.environ['TF_USE_LEGACY_KERAS'] = '1'
+os.environ.setdefault('TF_FORCE_GPU_ALLOW_GROWTH', 'true')
 import tensorflow as tf
 import voxelmorph as vxm
 
@@ -171,6 +174,7 @@ def register(arg):
         tf.config.threading.set_intra_op_parallelism_threads(arg.threads)
 
     # Input data.
+    print('Loading input images...', flush=True)
     mov = sf.load_volume(arg.moving)
     fix = sf.load_volume(arg.fixed)
     if not len(mov.shape) == len(fix.shape) == 3:
@@ -235,6 +239,7 @@ def register(arg):
         inputs = (tf.constant([arg.hyper]), *inputs)
 
     # Weights.
+    print(f'Loading SynthMorph {arg.model} model weights...', flush=True)
     if not arg.weights:
         arg.weights = [os.path.join(models_home, f) for f in weights[arg.model]]
 
@@ -245,6 +250,7 @@ def register(arg):
     # or equivalently, from fixed to moving coordinates. The second is the
     # inverse. Convert transforms between moving and fixed network spaces to
     # transforms between the original voxel spaces.
+    print('Running SynthMorph registration...', flush=True)
     pred = tuple(map(tf.squeeze, model(inputs)))
     fw, bw = pred
     fw = vxm.utils.compose((net_to_mov, fw, fix_to_net), shift_center=False, shape=fix.shape)
@@ -263,6 +269,7 @@ def register(arg):
         format = dict(format=sf.Warp.Format.disp_ras)
 
     # Output transforms.
+    print('Saving SynthMorph outputs...', flush=True)
     if arg.trans:
         fw.convert(**format).save(arg.trans)
 

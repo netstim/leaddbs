@@ -151,6 +151,10 @@ if  ~strcmp(handles.prod, 'anatomy')
             set(handles.maskwindow_txt,'Enable','off');
     end
 
+    if isfield(handles, 'normsettings') && isfield(handles, 'normmethod')
+        ea_normsettings(handles, 'normmethod');
+    end
+
     if handles.SEEGCheckBox.Value && strcmp(handles.reconmethod.String{handles.reconmethod.Value}, 'LeGUI (Davis 2021)') || postopModality == 3
         set(handles.electrode_model_popup, 'Enable', 'off');
 

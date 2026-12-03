@@ -1,26 +1,28 @@
 name: easyreg
 
 channels:
-  - pytorch
   - conda-forge
 
 dependencies:
-  - keras=2.13.1
-  - nibabel=5.2.1
-  - numpy=1.24.3
-  - pip=22.0.4
-  - python=3.10
-  - pytorch=2.1.2
-  - scipy=1.10.1
+  - nibabel=5.3.3
+  - pip
+  - python=3.12
+  - pytorch=2.8.0
+  - scipy=1.13.1
+  - setuptools
 
   - pip:
-    - git+https://github.com/simonoxen/ermodels.git
-    - https://github.com/ningfei/surfa/releases/download/v0.6.0/surfa-0.6.0-cp310-cp310-macosx_11_0_x86_64.whl; platform_system == "Darwin" and platform_machine == "x86_64"
-    - https://github.com/ningfei/surfa/releases/download/v0.6.0/surfa-0.6.0-cp310-cp310-macosx_11_0_arm64.whl; platform_system == "Darwin" and platform_machine == "arm64"
-    - https://github.com/ningfei/surfa/releases/download/v0.6.0/surfa-0.6.0-cp310-cp310-linux_x86_64.whl; platform_system == "Linux"
-    - https://github.com/ningfei/surfa/releases/download/v0.6.0/surfa-0.6.0-cp310-cp310-win_amd64.whl; platform_system == "Windows"
-    - tensorflow==2.13.1
-    - voxelmorph==0.2
+    - git+https://github.com/ningfei/easyreg-models.git
+    - git+https://github.com/adalca/pystrum.git@ba35d4b357f54e5ed577cbd413076a07ef810a21
+    - git+https://github.com/adalca/neurite.git@95b2b568b124cbc654467177ddcdb2cb3526788c
+    - git+https://github.com/voxelmorph/voxelmorph.git@feb74e0541b8a390ccd2ea57b745aa8808703ca4
+    - numpy==2.0.0; platform_system != "Darwin" or platform_machine != "x86_64"
+    - numpy==1.26.4; platform_system == "Darwin" and platform_machine == "x86_64"
+    - tensorflow[and-cuda]==2.22.0; platform_system == "Linux"
+    - tensorflow==2.22.0; platform_system == "Windows" or (platform_system == "Darwin" and platform_machine != "x86_64")
+    - tensorflow==2.16.2; platform_system == "Darwin" and platform_machine == "x86_64"
+    - tf_keras==2.22.0; platform_system != "Darwin" or platform_machine != "x86_64"
+    - tf_keras==2.16.0; platform_system == "Darwin" and platform_machine == "x86_64"
 
 variables:
-  env_version: '20240921'
+  env_version: '20261203'

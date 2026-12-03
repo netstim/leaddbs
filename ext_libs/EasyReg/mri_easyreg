@@ -2,28 +2,44 @@
 
 import os
 import argparse
+from itertools import combinations
 import numpy as np
+
+os.environ['TF_CPP_MIN_LOG_LEVEL'] = '3'
+os.environ['TF_USE_LEGACY_KERAS'] = '1'
+os.environ.setdefault('TF_FORCE_GPU_ALLOW_GROWTH', 'true')
 import voxelmorph as vxm
 import torch
-import surfa as sf
 import nibabel as nib
 from scipy.ndimage import gaussian_filter, binary_dilation, binary_erosion, distance_transform_edt, binary_fill_holes
 from scipy.ndimage import label as scipy_label
 
-os.environ['TF_CPP_MIN_LOG_LEVEL'] = '3'
-os.environ['CUDA_VISIBLE_DEVICES'] = '-1'
+device = torch.device('cpu')
+
 import tensorflow as tf
-import keras
-import keras.backend as K
-import keras.layers as KL
+from tensorflow import keras
+from tensorflow.keras import backend as K
+import tensorflow.keras.layers as KL
 
 # set model dir
-import ermodels
-models_home = ermodels.models_dir
+import easyreg_models
+models_home = easyreg_models.models_dir
 
 # set tensorflow logging
 tf.get_logger().setLevel('ERROR')
 K.set_image_data_format('channels_last')
+
+def batch_normalization(axis, name, tensor):
+    major, minor, patch = (int(x) for x in tf.__version__.split(".")[:3])
+    if (os.getenv("TF_USE_LEGACY_KERAS")):
+        return KL.BatchNormalization(axis=axis, name=name, fused=False)(tensor)
+    else:    
+        if (major, minor) <= (2, 13):
+            # Old behavior requires fused=False
+            return KL.BatchNormalization(axis=axis, name=name, fused=False)(tensor)
+        else:
+            # New behavior (fused argument removed)
+            return KL.BatchNormalization(axis=axis, name=name)(tensor)
 
 
 def main():
@@ -51,20 +67,20 @@ def main():
     #############
 
     if args.ref is None:
-        sf.system.fatal('Reference image must be provided')
+        raise RuntimeError('Reference image must be provided')
     if args.flo is None:
-        sf.system.fatal('Floating image must be provided')
+        raise RuntimeError('Floating image must be provided')
     if args.ref_seg is None:
-        sf.system.fatal('Reference segmentation must be provided')
+        raise RuntimeError('Reference segmentation must be provided')
     if args.flo_seg is None:
-        sf.system.fatal('Floating segmentation must be provided')
+        raise RuntimeError('Floating segmentation must be provided')
     if (args.ref_reg is None) and (args.flo_reg is None) and (args.fwd_field is None) and (args.bak_field is None):
-        sf.system.fatal('Please provide at least one of: registered reference, registered floating, forward field, or backward field')
+        raise RuntimeError('Please provide at least one of: registered reference, registered floating, forward field, or backward field')
 
     # limit the number of threads to be used if running on CPU
     if args.threads == 1:
         print('using 1 thread')
-    elif args.threads < 0:
+    elif args.threads<0:
         args.threads = os.cpu_count()
         print('using all available threads ( %s )' % args.threads)
     else:
@@ -94,7 +110,7 @@ def main():
         print('Segmentation of reference image already exists; reading from disk')
         ref_seg_buffer, ref_seg_aff, ref_h = load_volume(args.ref_seg, im_only=False, squeeze=True, dtype=None, aff_ref=None)
         if np.sum(ref_seg_buffer>1000)==0:
-            sf.system.fatal('No cortical labels found; does the segmentation include cortical parcels?')
+            raise RuntimeError('No cortical labels found; does the segmentation include cortical parcels?')
         segmentation_net = None
         # even nearest neighbour interpolation can cause issues with matching labels,
         # so we need to handle the segmentation values
@@ -132,7 +148,7 @@ def main():
         print('Segmentation of floating image already exists; reading from disk')
         flo_seg_buffer, flo_seg_aff, flo_h = load_volume(args.flo_seg, im_only=False, squeeze=True, dtype=None, aff_ref=None)
         if np.sum(flo_seg_buffer>1000)==0:
-            sf.system.fatal('No cortical labels found; does the segmentation include cortical parcels?')
+            raise RuntimeError('No cortical labels found; does the segmentation include cortical parcels?')
         # even nearest neighbour interpolation can cause issues with matching labels,
         # so we need to handle the segmentation values
         if np.issubdtype( flo_seg_buffer.dtype, float ):
@@ -208,24 +224,24 @@ def main():
 
     print('  Reading reference image')
     R, Raff, Rh = load_volume(args.ref, im_only=False, squeeze=True, dtype=None, aff_ref=None)
-    R = torch.tensor(R, device='cpu')
+    R = torch.tensor(R, device=device)
     print('  Deforming reference image to reference space')
     II, JJ, KK = np.meshgrid(np.arange(atlas_volsize[0]), np.arange(atlas_volsize[1]), np.arange(atlas_volsize[2]), indexing='ij')
-    II = torch.tensor(II, device='cpu')
-    JJ = torch.tensor(JJ, device='cpu')
-    KK = torch.tensor(KK, device='cpu')
-    affine = torch.tensor(np.matmul(np.linalg.inv(Raff), np.matmul(Mref, atlas_aff)), device='cpu')
+    II = torch.tensor(II, device=device)
+    JJ = torch.tensor(JJ, device=device)
+    KK = torch.tensor(KK, device=device)
+    affine = torch.tensor(np.matmul(np.linalg.inv(Raff), np.matmul(Mref, atlas_aff)), device=device)
     II2 = affine[0, 0] * II + affine[0, 1] * JJ + affine[0, 2] * KK + affine[0, 3]
     JJ2 = affine[1, 0] * II + affine[1, 1] * JJ + affine[1, 2] * KK + affine[1, 3]
     KK2 = affine[2, 0] * II + affine[2, 1] * JJ + affine[2, 2] * KK + affine[2, 3]
     Rlin = fast_3D_interp_torch(R, II2, JJ2, KK2, 'linear')
 
     print('  Deforming reference segmentation to reference space')
-    affine = torch.tensor(np.matmul(np.linalg.inv(ref_seg_aff), np.matmul(Mref, atlas_aff)), device='cpu')
+    affine = torch.tensor(np.matmul(np.linalg.inv(ref_seg_aff), np.matmul(Mref, atlas_aff)), device=device)
     II2 = affine[0, 0] * II + affine[0, 1] * JJ + affine[0, 2] * KK + affine[0, 3]
     JJ2 = affine[1, 0] * II + affine[1, 1] * JJ + affine[1, 2] * KK + affine[1, 3]
     KK2 = affine[2, 0] * II + affine[2, 1] * JJ + affine[2, 2] * KK + affine[2, 3]
-    RSlin = fast_3D_interp_torch(torch.tensor(ref_seg_buffer.copy(), device='cpu'), II2, JJ2, KK2, 'nearest')
+    RSlin = fast_3D_interp_torch(torch.tensor(ref_seg_buffer.copy(), device=device), II2, JJ2, KK2, 'nearest')
 
     print('  Normalizing intensities of reference image')
     Rlin[RSlin == 0] = 0
@@ -233,20 +249,20 @@ def main():
 
     print('  Reading floating image')
     F, Faff, Fh = load_volume(args.flo, im_only=False, squeeze=True, dtype=None, aff_ref=None)
-    F = torch.tensor(F, device='cpu')
+    F = torch.tensor(F, device=device)
     print('  Deforming floating image to reference space')
-    affine = torch.tensor(np.matmul(np.linalg.inv(Faff), np.matmul(Mflo, atlas_aff)), device='cpu')
+    affine = torch.tensor(np.matmul(np.linalg.inv(Faff), np.matmul(Mflo, atlas_aff)), device=device)
     II2 = affine[0, 0] * II + affine[0, 1] * JJ + affine[0, 2] * KK + affine[0, 3]
     JJ2 = affine[1, 0] * II + affine[1, 1] * JJ + affine[1, 2] * KK + affine[1, 3]
     KK2 = affine[2, 0] * II + affine[2, 1] * JJ + affine[2, 2] * KK + affine[2, 3]
     Flin = fast_3D_interp_torch(F, II2, JJ2, KK2, 'linear')
 
     print('  Deforming floating segmentation to reference space')
-    affine = torch.tensor(np.matmul(np.linalg.inv(flo_seg_aff), np.matmul(Mflo, atlas_aff)), device='cpu')
+    affine = torch.tensor(np.matmul(np.linalg.inv(flo_seg_aff), np.matmul(Mflo, atlas_aff)), device=device)
     II2 = affine[0, 0] * II + affine[0, 1] * JJ + affine[0, 2] * KK + affine[0, 3]
     JJ2 = affine[1, 0] * II + affine[1, 1] * JJ + affine[1, 2] * KK + affine[1, 3]
     KK2 = affine[2, 0] * II + affine[2, 1] * JJ + affine[2, 2] * KK + affine[2, 3]
-    FSlin = fast_3D_interp_torch(torch.tensor(flo_seg_buffer.copy(), device='cpu'), II2, JJ2, KK2, 'nearest')
+    FSlin = fast_3D_interp_torch(torch.tensor(flo_seg_buffer.copy(), device=device), II2, JJ2, KK2, 'nearest')
 
     print('  Normalizing intensities of floating image')
     Flin[FSlin == 0] = 0
@@ -279,10 +295,12 @@ def main():
                                       outputs=[pos_def, neg_def])
         model.load_weights(path_model_registration_trained)
 
-        pred = model.predict([Rlin.detach().numpy()[np.newaxis, ..., np.newaxis], Flin.detach().numpy()[np.newaxis, ..., np.newaxis]])
+        pred = model.predict([Rlin.detach().cpu().numpy()[np.newaxis, ..., np.newaxis], Flin.detach().cpu().numpy()[np.newaxis, ..., np.newaxis]])
+        del model
+        keras.backend.clear_session()
 
-        r2f_field = torch.tensor(np.squeeze(pred[0]))
-        f2r_field = torch.tensor(np.squeeze(pred[1]))
+        r2f_field = torch.tensor(np.squeeze(pred[0]), device=device)
+        f2r_field = torch.tensor(np.squeeze(pred[1]), device=device)
 
     # concatenate transforms and save outputs
     print('Deforming and writing to disk')
@@ -290,10 +308,10 @@ def main():
     if (args.fwd_field is not None) or (args.flo_reg is not None):
         print('  Computing forward field')
         II, JJ, KK = np.meshgrid(np.arange(R.shape[0]), np.arange(R.shape[1]), np.arange(R.shape[2]), indexing='ij')
-        II = torch.tensor(II, device='cpu')
-        JJ = torch.tensor(JJ, device='cpu')
-        KK = torch.tensor(KK, device='cpu')
-        affine = torch.tensor(np.matmul(np.linalg.inv(atlas_aff), np.matmul(np.linalg.inv(Mref), Raff)), device='cpu')
+        II = torch.tensor(II, device=device)
+        JJ = torch.tensor(JJ, device=device)
+        KK = torch.tensor(KK, device=device)
+        affine = torch.tensor(np.matmul(np.linalg.inv(atlas_aff), np.matmul(np.linalg.inv(Mref), Raff)), device=device)
         II2 = affine[0, 0] * II + affine[0, 1] * JJ + affine[0, 2] * KK + affine[0, 3]
         JJ2 = affine[1, 0] * II + affine[1, 1] * JJ + affine[1, 2] * KK + affine[1, 3]
         KK2 = affine[2, 0] * II + affine[2, 1] * JJ + affine[2, 2] * KK + affine[2, 3]
@@ -306,7 +324,7 @@ def main():
             II3 = II2 + FIELD[:, :, :, 0]
             JJ3 = JJ2 + FIELD[:, :, :, 1]
             KK3 = KK2 + FIELD[:, :, :, 2]
-        affine = torch.tensor(np.matmul(Mflo, atlas_aff), device='cpu')
+        affine = torch.tensor(np.matmul(Mflo, atlas_aff), device=device)
         RAS_X = affine[0, 0] * II3 + affine[0, 1] * JJ3 + affine[0, 2] * KK3 + affine[0, 3]
         RAS_Y = affine[1, 0] * II3 + affine[1, 1] * JJ3 + affine[1, 2] * KK3 + affine[1, 3]
         RAS_Z = affine[2, 0] * II3 + affine[2, 1] * JJ3 + affine[2, 2] * KK3 + affine[2, 3]
@@ -315,7 +333,7 @@ def main():
             save_volume(torch.stack([RAS_X, RAS_Y, RAS_Z], axis=-1), Raff, Rh, args.fwd_field, n_dims=3)
         if args.flo_reg is not None:
             print('  Deforming floating image')
-            affine = torch.tensor(np.linalg.inv(Faff), device='cpu')
+            affine = torch.tensor(np.linalg.inv(Faff), device=device)
             II4 = affine[0, 0] * RAS_X + affine[0, 1] * RAS_Y + affine[0, 2] * RAS_Z + affine[0, 3]
             JJ4 = affine[1, 0] * RAS_X + affine[1, 1] * RAS_Y + affine[1, 2] * RAS_Z + affine[1, 3]
             KK4 = affine[2, 0] * RAS_X + affine[2, 1] * RAS_Y + affine[2, 2] * RAS_Z + affine[2, 3]
@@ -326,10 +344,10 @@ def main():
     if (args.bak_field is not None) or (args.ref_reg is not None):
         print('  Computing backward field')
         II, JJ, KK = np.meshgrid(np.arange(F.shape[0]), np.arange(F.shape[1]), np.arange(F.shape[2]), indexing='ij')
-        II = torch.tensor(II, device='cpu')
-        JJ = torch.tensor(JJ, device='cpu')
-        KK = torch.tensor(KK, device='cpu')
-        affine = torch.tensor(np.matmul(np.linalg.inv(atlas_aff), np.matmul(np.linalg.inv(Mflo), Faff)), device='cpu')
+        II = torch.tensor(II, device=device)
+        JJ = torch.tensor(JJ, device=device)
+        KK = torch.tensor(KK, device=device)
+        affine = torch.tensor(np.matmul(np.linalg.inv(atlas_aff), np.matmul(np.linalg.inv(Mflo), Faff)), device=device)
         II2 = affine[0, 0] * II + affine[0, 1] * JJ + affine[0, 2] * KK + affine[0, 3]
         JJ2 = affine[1, 0] * II + affine[1, 1] * JJ + affine[1, 2] * KK + affine[1, 3]
         KK2 = affine[2, 0] * II + affine[2, 1] * JJ + affine[2, 2] * KK + affine[2, 3]
@@ -342,7 +360,7 @@ def main():
             II3 = II2 + FIELD[:, :, :, 0]
             JJ3 = JJ2 + FIELD[:, :, :, 1]
             KK3 = KK2 + FIELD[:, :, :, 2]
-        affine = torch.tensor(np.matmul(Mref, atlas_aff), device='cpu')
+        affine = torch.tensor(np.matmul(Mref, atlas_aff), device=device)
         RAS_X = affine[0, 0] * II3 + affine[0, 1] * JJ3 + affine[0, 2] * KK3 + affine[0, 3]
         RAS_Y = affine[1, 0] * II3 + affine[1, 1] * JJ3 + affine[1, 2] * KK3 + affine[1, 3]
         RAS_Z = affine[2, 0] * II3 + affine[2, 1] * JJ3 + affine[2, 2] * KK3 + affine[2, 3]
@@ -351,7 +369,7 @@ def main():
             save_volume(torch.stack([RAS_X, RAS_Y, RAS_Z], axis=-1), Faff, Fh, args.bak_field, n_dims=3)
         if args.ref_reg is not None:
             print('  Deforming reference image')
-            affine = torch.tensor(np.linalg.inv(Raff), device='cpu')
+            affine = torch.tensor(np.linalg.inv(Raff), device=device)
             II4 = affine[0, 0] * RAS_X + affine[0, 1] * RAS_Y + affine[0, 2] * RAS_Z + affine[0, 3]
             JJ4 = affine[1, 0] * RAS_X + affine[1, 1] * RAS_Y + affine[1, 2] * RAS_Z + affine[1, 3]
             KK4 = affine[2, 0] * RAS_X + affine[2, 1] * RAS_Y + affine[2, 2] * RAS_Z + affine[2, 3]
@@ -522,12 +540,12 @@ def preprocess(path_image, n_levels=5, crop=None, min_pad=None, path_resample=No
     # read image and corresponding info
     im, _, aff, n_dims, n_channels, h, im_res = get_volume_info(path_image, True)
     if n_dims < 3:
-        sf.system.fatal('input should have 3 dimensions, had %s' % n_dims)
+        raise RuntimeError('input should have 3 dimensions, had %s' % n_dims)
     elif n_dims == 4 and n_channels == 1:
         n_dims = 3
         im = im[..., 0]
     elif n_dims > 3:
-        sf.system.fatal('input should have 3 dimensions, had %s' % n_dims)
+        raise RuntimeError('input should have 3 dimensions, had %s' % n_dims)
     elif n_channels > 1:
         print('WARNING: detected more than 1 channel, only keeping the first channel.')
         im = im[..., 0]
@@ -613,17 +631,17 @@ def resample_volume(volume, aff, new_vox_size, interpolation='linear'):
     zi[zi > (volume_filt.shape[2] - 1)] = volume_filt.shape[2] - 1
 
     xig, yig, zig = np.meshgrid(xi, yi, zi, indexing='ij', sparse=False)
-    xig = torch.tensor(xig, device='cpu')
-    yig = torch.tensor(yig, device='cpu')
-    zig = torch.tensor(zig, device='cpu')
-    volume2 = fast_3D_interp_torch(torch.tensor(volume_filt, device='cpu'), xig, yig, zig, 'linear')
+    xig = torch.tensor(xig, device=device)
+    yig = torch.tensor(yig, device=device)
+    zig = torch.tensor(zig, device=device)
+    volume2 = fast_3D_interp_torch(torch.tensor(volume_filt, device=device), xig, yig, zig, 'linear')
 
     aff2 = aff.copy()
     for c in range(3):
         aff2[:-1, c] = aff2[:-1, c] / factor[c]
     aff2[:-1, -1] = aff2[:-1, -1] - np.matmul(aff2[:-1, :-1], 0.5 * (factor - 1))
 
-    return volume2.numpy(), aff2
+    return volume2.detach().cpu().numpy(), aff2
 
 def find_closest_number_divisible_by_m(n, m, answer_type='lower'):
     if n % m == 0:
@@ -639,7 +657,7 @@ def find_closest_number_divisible_by_m(n, m, answer_type='lower'):
         elif answer_type == 'closer':
             return lower if (n - lower) < (higher - n) else higher
         else:
-            sf.system.fatal('answer_type should be lower, higher, or closer, had : %s' % answer_type)
+            raise RuntimeError('answer_type should be lower, higher, or closer, had : %s' % answer_type)
 
 
 
@@ -720,7 +738,7 @@ def align_volume_to_ref(volume, aff, aff_ref=None, return_aff=False, n_dims=None
         if ras_axes_flo[i] != ras_axes_ref[i]:
             new_volume = np.swapaxes(new_volume, ras_axes_flo[i], ras_axes_ref[i])
             swapped_axis_idx = np.where(ras_axes_flo == ras_axes_ref[i])
-            ras_axes_flo[swapped_axis_idx], ras_axes_flo[i] = ras_axes_flo[i], ras_axes_flo[swapped_axis_idx]
+            ras_axes_flo[swapped_axis_idx[0][0]], ras_axes_flo[i] = ras_axes_flo[i], ras_axes_flo[swapped_axis_idx[0][0]]
 
     # align directions
     dot_products = np.sum(aff_flo[:3, :3] * aff_ref[:3, :3], axis=0)
@@ -741,7 +759,7 @@ def build_seg_model(model_file_segmentation,
                 labels_parcellation):
 
     if not os.path.isfile(model_file_segmentation):
-        sf.system.fatal("The provided model path does not exist.")
+        raise RuntimeError("The provided model path does not exist.")
 
     # get labels
     n_labels_seg = len(labels_segmentation)
@@ -973,7 +991,7 @@ def conv_enc(nb_features,
 
         if batch_norm is not None:
             name = '%s_bn_down_%d' % (prefix, level)
-            last_tensor = KL.BatchNormalization(axis=batch_norm, name=name, fused=False)(last_tensor)
+            last_tensor = batch_normalization(batch_norm, name, last_tensor)
 
         # max pool if we're not at the last level
         if level < (nb_levels - 1):
@@ -1099,7 +1117,7 @@ def conv_dec(nb_features,
 
         if batch_norm is not None:
             name = '%s_bn_up_%d' % (prefix, level)
-            last_tensor = KL.BatchNormalization(axis=batch_norm, name=name, fused=False)(last_tensor)
+            last_tensor = batch_normalization(batch_norm, name, last_tensor)
 
     # Compute likelyhood prediction (no activation yet)
     name = '%s_likelihood' % prefix
@@ -1184,6 +1202,8 @@ def postprocess(post_patch_seg, post_patch_parc, shape, pad_idx, crop_idx,
     return seg, posteriors, volumes
 
 def save_volume(volume, aff, header, path, res=None, dtype=None, n_dims=3):
+    if isinstance(volume, torch.Tensor):
+        volume = volume.detach().cpu().numpy()
     mkdir(os.path.dirname(path))
     if '.npz' in path:
         np.savez_compressed(path, vol_data=volume)
@@ -1303,11 +1323,11 @@ def fast_3D_interp_torch(X, II, JJ, KK, mode):
 
         c = c0 * wfz + c1 * wcz
 
-        Y = torch.zeros(II.shape, device='cpu')
+        Y = torch.zeros(II.shape, device=device)
         Y[ok] = c.float()
 
     else:
-        sf.system.fatal('mode must be linear or nearest')
+        raise RuntimeError('mode must be linear or nearest')
 
     return Y
 
@@ -1338,7 +1358,7 @@ def fast_3D_interp_field_torch(X, II, JJ, KK):
     wcz = KKv - fz
     wfz = 1 - wcz
 
-    Y = torch.zeros([*II.shape, 3], device='cpu')
+    Y = torch.zeros([*II.shape, 3], device=device)
     for channel in range(3):
 
         Xc = X[:, :, :, channel]
@@ -1362,7 +1382,7 @@ def fast_3D_interp_field_torch(X, II, JJ, KK):
 
         c = c0 * wfz + c1 * wcz
 
-        Yc = torch.zeros(II.shape, device='cpu')
+        Yc = torch.zeros(II.shape, device=device)
         Yc[ok] = c.float()
 
         Y[:, :, :, channel] = Yc
@@ -1382,7 +1402,7 @@ def crop_volume_with_idx(volume, crop_idx, aff=None, n_dims=None, return_copy=Tr
     elif n_dims == 3:
         new_volume = new_volume[crop_idx[0]:crop_idx[3], crop_idx[1]:crop_idx[4], crop_idx[2]:crop_idx[5], ...]
     else:
-        sf.system.fatal('cannot crop volumes with more than 3 dimensions')
+        raise RuntimeError('cannot crop volumes with more than 3 dimensions')
 
     if aff is not None:
         aff[0:3, -1] = aff[0:3, -1] + aff[:3, :3] @ crop_idx[:3]

@@ -21,10 +21,17 @@ function [itk_fwd_field, itk_inv_field] = ea_synthmorph(target_image, source_ima
 
     % Run SynthMorph
     synthmorph_exe = fullfile(ea_getearoot, 'ext_libs', 'SynthMorph', 'mri_synthmorph');
-    synthmorph_cmd = {'python', ea_path_helper(synthmorph_exe), 'register', ...
+    synthmorph_cmd = {'python', ea_path_helper(synthmorph_exe), 'register'};
+
+    [gpuStatus, ~] = condaenv.system('python -c "import os, sys; os.environ[''TF_CPP_MIN_LOG_LEVEL'']=''3''; import tensorflow as tf; sys.exit(0 if tf.config.list_physical_devices(''GPU'') else 1)"');
+    if gpuStatus == 0
+        synthmorph_cmd = [synthmorph_cmd, '-g'];
+    end
+
+    synthmorph_cmd = [synthmorph_cmd, ...
         '-t', ea_path_helper(fs_fwd_field), ...
         ea_path_helper(source_image), ...
-        ea_path_helper(target_image)};
+        ea_path_helper(target_image)];
 
     status = condaenv.system(strjoin(synthmorph_cmd, ' '));
     if status ~= 0

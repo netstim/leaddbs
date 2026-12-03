@@ -4,7 +4,6 @@ import os
 import argparse
 import numpy as np
 import torch
-import surfa as sf
 import nibabel as nib
 
 
@@ -25,14 +24,13 @@ def main():
     #############
 
     if args.i is None:
-        sf.system.fatal('Input image must be provided')
+        raise RuntimeError('Input image must be provided')
     if args.o is None:
-        sf.system.fatal('Output (deformed) image must be provided')
+        raise RuntimeError('Output (deformed) image must be provided')
     if args.field is None:
-        sf.system.fatal('Deformation field must be provided')
+        raise RuntimeError('Deformation field must be provided')
 
-    # limit the number of threads to be used if running on CPU
-    os.environ['CUDA_VISIBLE_DEVICES'] = '-1'
+    device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
     if args.threads == 1:
         print('using 1 thread')
     elif args.threads<0:
@@ -45,27 +43,27 @@ def main():
     print('Reading deformation field')
     field_buffer, field_aff, field_h = load_volume(args.field, im_only=False, squeeze=True, dtype=None)
     if len(field_buffer.shape) !=4:
-        sf.system.fatal('field must be 4D array')
+        raise RuntimeError('field must be 4D array')
     if field_buffer.shape[3] != 3:
-        sf.system.fatal('field must have 3 frames')
+        raise RuntimeError('field must have 3 frames')
 
     print('Reading input image')
     input_buffer, input_aff, input_h = load_volume(args.i, im_only=False, squeeze=True, dtype=None)
 
     print('Deforming (interpolating)')
-    affine = torch.tensor(np.linalg.inv(input_aff), device='cpu')
-    field_buffer = torch.tensor(field_buffer, device='cpu')
+    affine = torch.tensor(np.linalg.inv(input_aff), device=device)
+    field_buffer = torch.tensor(field_buffer, device=device)
     II = affine[0, 0] * field_buffer[:,:,:,0]  + affine[0, 1] * field_buffer[:,:,:,1]  + affine[0, 2] * field_buffer[:,:,:,2]  + affine[0, 3]
     JJ = affine[1, 0] * field_buffer[:,:,:,0]  + affine[1, 1] * field_buffer[:,:,:,1]  + affine[1, 2] * field_buffer[:,:,:,2]  + affine[1, 3]
     KK = affine[2, 0] * field_buffer[:,:,:,0]  + affine[2, 1] * field_buffer[:,:,:,1]  + affine[2, 2] * field_buffer[:,:,:,2]  + affine[2, 3]
 
     if args.nearest:
-        Y = fast_3D_interp_torch(torch.tensor(input_buffer, device='cpu', requires_grad=False), II, JJ, KK, 'nearest')
+        Y = fast_3D_interp_torch(torch.tensor(input_buffer, device=device, requires_grad=False), II, JJ, KK, 'nearest')
     else:
-        Y = fast_3D_interp_torch(torch.tensor(input_buffer, device='cpu', requires_grad=False), II, JJ, KK, 'linear')
+        Y = fast_3D_interp_torch(torch.tensor(input_buffer, device=device, requires_grad=False), II, JJ, KK, 'linear')
 
     print('Saving to disk')
-    save_volume(Y.numpy(), field_aff, field_h, args.o)
+    save_volume(Y.detach().cpu().numpy(), field_aff, field_h, args.o)
 
     print('All done!')
 
@@ -144,14 +142,14 @@ def fast_3D_interp_torch(X, II, JJ, KK, mode):
 
         if len(X.shape) == 3:
             c = X[IIr, JJr, KKr]
-            Y = torch.zeros(II.shape, device='cpu')
+            Y = torch.zeros(II.shape, device=II.device)
             Y[ok] = c.float()
         elif len(X.shape) == 4:
-            Y = torch.zeros([*II.shape, X.shape[3]], device='cpu')
+            Y = torch.zeros([*II.shape, X.shape[3]], device=II.device)
             for channel in range(X.shape[3]):
                 Xc = X[:, :, :, channel]
                 c = Xc[IIr, JJr, KKr]
-                Yc = torch.zeros(II.shape, device='cpu')
+                Yc = torch.zeros(II.shape, device=II.device)
                 Yc[ok] = c.float()
                 Y[:, :, :, channel] = Yc
         
@@ -182,7 +180,7 @@ def fast_3D_interp_torch(X, II, JJ, KK, mode):
         if len(X.shape) == 3:
             X = X[..., None]
 
-        Y = torch.zeros([*II.shape, X.shape[3]], device='cpu')
+        Y = torch.zeros([*II.shape, X.shape[3]], device=II.device)
         for channel in range(X.shape[3]):
             Xc = X[:, :, :, channel]
 
@@ -205,7 +203,7 @@ def fast_3D_interp_torch(X, II, JJ, KK, mode):
 
             c = c0 * wfz + c1 * wcz
 
-            Yc = torch.zeros(II.shape, device='cpu')
+            Yc = torch.zeros(II.shape, device=II.device)
             Yc[ok] = c.float()
             Y[:, :, :, channel] = Yc
 
@@ -213,7 +211,7 @@ def fast_3D_interp_torch(X, II, JJ, KK, mode):
             Y = Y[:, :, :, 0]
 
     else:
-        sf.system.fatal('mode must be linear or nearest')
+        raise RuntimeError('mode must be linear or nearest')
 
     return Y
 

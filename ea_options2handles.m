@@ -46,7 +46,9 @@ if isfield(options, 'normalize')
     else
         set(handles.normmethod,'Value',1);
     end
+end
 
+if isfield(handles, 'normsettings') && isfield(handles, 'normmethod')
     ea_normsettings(handles, 'normmethod');
 end
 
