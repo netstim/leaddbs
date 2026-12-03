@@ -162,7 +162,7 @@ classdef (Abstract) ea_conda
 
         function run_install_call(install_call)
             ea_cprintf('*Comments', 'Installing miniforge...\n');
-            [status, ~] = system(install_call);
+            status = system(install_call);
             if status
                 ea_delete(ea_conda.install_path);
                 error('Failed to install miniforge');

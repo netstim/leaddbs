@@ -105,14 +105,18 @@ classdef ea_conda_env
 
             disp(['Creating environment ' obj.name '...'])
 
-            [status, cmdout] = system([obj.mamba_path ' env create --yes --file ' ea_path_helper(obj.yml)]);
-            if status && contains(cmdout, 'unrecognized arguments')
-                [status, cmdout] = system([obj.mamba_path ' env create --file ' ea_path_helper(obj.yml)]);
+            % Check if 'mamba env create' supports --yes (mamba >= 2.x)
+            [helpStatus, helpOut] = system([obj.mamba_path ' env create --help']);
+            if helpStatus == 0 && ~isempty(regexp(helpOut, '(^|[\s,])--yes\b', 'once'))
+                createCmd = [obj.mamba_path ' env create --yes --file ' ea_path_helper(obj.yml)];
+            else
+                createCmd = [obj.mamba_path ' env create --file ' ea_path_helper(obj.yml)];
             end
-            
+
+            status = system(createCmd);
+
             if status
                 ea_delete(obj.path);
-                fprintf('%s\n', strtrim(cmdout));
                 ea_cprintf('CmdWinErrors', 'Failed to create environment %s! Please check the log above.\n', obj.name);
             else
                 system([obj.mamba_path ' clean -tpyq']);
