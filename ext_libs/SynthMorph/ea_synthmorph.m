@@ -42,52 +42,56 @@ function [itk_fwd_field, itk_inv_field] = ea_synthmorph(target_image, source_ima
     % Convert transform
     %
 
-    % Freesurfer to ITK transform (SynthMorph uses disp_ras format)
-    itk_fwd_field = strrep(source_image, '.nii', '_itk_fwd_field.h5');
-    ea_delete(itk_fwd_field);
-    freesurfer_nii_to_itk_h5(fs_fwd_field, itk_fwd_field);
+    % Freesurfer to ITK displacement field (SynthMorph uses disp_ras format)
+    % Write uncompressed .nii first so inversion skips gzip decompression
+    ea_cprintf('*Comments', 'Converting forward transform to ITK format...\n');
+    itk_fwd_nii = strrep(source_image, '.nii', '_itk_fwd_field.nii');
+    ea_delete(itk_fwd_nii);
+    freesurfer_nii_to_itk_nii(fs_fwd_field, itk_fwd_nii);
 
-    % Set-up Custom Slicer
-    s4l = ea_slicer_for_lead;
-    if ~s4l.is_up_to_date()
-        s4l.install();
-    end
+    % Invert transform directly to .nii.gz
+    ea_cprintf('*Comments', 'Inverting forward transform...\n');
+    itk_inv_field = strrep(source_image, '.nii', '_itk_inv_field.nii.gz');
+    ea_itk_invert_transform(itk_fwd_nii, source_image, itk_inv_field, verbose=true);
 
-    % Invert transform
-    itk_inv_field = strrep(itk_fwd_field, '_fwd_', '_inv_');
-    ea_slicer_invert_transform(itk_fwd_field, source_image, itk_inv_field)
-
-    % .h5 to .nii.gz
-    ea_conv_antswarps(itk_fwd_field, target_image, 1);
-    ea_conv_antswarps(itk_inv_field, source_image, 1);
-
-    itk_fwd_field = strrep(itk_fwd_field, '.h5', '.nii.gz');
-    itk_inv_field = strrep(itk_inv_field, '.h5', '.nii.gz');
+    % Compress forward field to .nii.gz
+    ea_cprintf('*Comments', 'Compressing forward transform...\n');
+    gzip(itk_fwd_nii);
+    delete(itk_fwd_nii);
+    itk_fwd_field = [itk_fwd_nii, '.gz'];
 
     ea_delete(fs_fwd_field);
 
 end
 
 
-function [] = freesurfer_nii_to_itk_h5(warp_file_in, warp_file_out)
+function [] = freesurfer_nii_to_itk_nii(warp_file_in, warp_file_out)
 
 % Load RAS displacement for each voxel
 n = load_untouch_nii(warp_file_in);
+s = double(n.hdr.dime.dim(2:4));
 out = apply_nifti_scaling(n);
 
-% reshape output
-out_rows = [-reshape(out(:,:,:,1),1,[]); -reshape(out(:,:,:,2),1,[]); reshape(out(:,:,:,3),1,[])];
-out_column = reshape(out_rows,[],1);
+% RAS -> LPS displacement vector and reshape to 5D [X, Y, Z, 1, 3] float32
+out(:,:,:,1:2) = -out(:,:,:,1:2);
+n.img = reshape(single(out), [s, 1, 3]);
 
-% copy template h5 file
-copyfile(fullfile(ea_getearoot, 'ext_libs', 'EasyReg', 'itk_h5_template.h5'), warp_file_out);
+% Update NIfTI header for ITK displacement field
+n.hdr.dime.dim = int16([5, s, 1, 3, 1, 1]);
+n.hdr.dime.pixdim(5:8) = 0;
+n.hdr.dime.datatype = 16; % FLOAT32
+n.hdr.dime.bitpix = 32;
+n.hdr.dime.scl_slope = 1;
+n.hdr.dime.scl_inter = 0;
+n.hdr.dime.intent_code = 1007; % NIFTI_INTENT_VECTOR
+n.hdr.dime.xyzt_units = 2;
 
-% update TransformFixedParameters in h5
-h5write(warp_file_out, "/TransformGroup/0/TransformFixedParameters", ea_field_ref2itk(warp_file_in));
-
-% save TransformParameters in h5 
-h5create(warp_file_out,"/TransformGroup/0/TransformParameters", numel(out_column));
-h5write(warp_file_out, "/TransformGroup/0/TransformParameters", out_column);
+nii_out = regexprep(warp_file_out, '\.gz$', '');
+save_untouch_nii(n, nii_out);
+if endsWith(warp_file_out, '.gz')
+    gzip(nii_out);
+    delete(nii_out);
+end
 
 end
 
