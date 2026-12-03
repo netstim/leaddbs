@@ -7,7 +7,7 @@ dependencies:
   - nibabel=5.3.3
   - pip
   - python=3.12
-  - pytorch=2.6.0
+  - pytorch=2.8.0
   - scipy=1.13.1
   - setuptools
 
@@ -18,10 +18,11 @@ dependencies:
     - git+https://github.com/voxelmorph/voxelmorph.git@feb74e0541b8a390ccd2ea57b745aa8808703ca4
     - numpy==2.0.0; platform_system != "Darwin" or platform_machine != "x86_64"
     - numpy==1.26.4; platform_system == "Darwin" and platform_machine == "x86_64"
-    - tensorflow==2.19.1; platform_system != "Darwin" or platform_machine != "x86_64"
+    - tensorflow[and-cuda]==2.22.0; platform_system == "Linux"
+    - tensorflow==2.22.0; platform_system == "Windows" or (platform_system == "Darwin" and platform_machine != "x86_64")
     - tensorflow==2.16.2; platform_system == "Darwin" and platform_machine == "x86_64"
-    - tf_keras==2.19.0; platform_system != "Darwin" or platform_machine != "x86_64"
+    - tf_keras==2.22.0; platform_system != "Darwin" or platform_machine != "x86_64"
     - tf_keras==2.16.0; platform_system == "Darwin" and platform_machine == "x86_64"
 
 variables:
-  env_version: '20261202'
+  env_version: '20261203'

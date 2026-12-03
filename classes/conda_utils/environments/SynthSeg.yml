@@ -19,10 +19,11 @@ dependencies:
     - matplotlib==3.10.7
     - numpy==2.0.0; platform_system != "Darwin" or platform_machine != "x86_64"
     - numpy==1.26.4; platform_system == "Darwin" and platform_machine == "x86_64"
-    - tensorflow==2.19.1; platform_system != "Darwin" or platform_machine != "x86_64"
+    - tensorflow[and-cuda]==2.22.0; platform_system == "Linux"
+    - tensorflow==2.22.0; platform_system == "Windows" or (platform_system == "Darwin" and platform_machine != "x86_64")
     - tensorflow==2.16.2; platform_system == "Darwin" and platform_machine == "x86_64"
-    - tf_keras==2.19.0; platform_system != "Darwin" or platform_machine != "x86_64"
+    - tf_keras==2.22.0; platform_system != "Darwin" or platform_machine != "x86_64"
     - tf_keras==2.16.0; platform_system == "Darwin" and platform_machine == "x86_64"
 
 variables:
-  env_version: '20261202'
+  env_version: '20261203'
