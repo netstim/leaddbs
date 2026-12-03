@@ -21,10 +21,15 @@ normFunc = funcs{find(ismember(names, normMethod), 1)};
 
 % Set setting button status
 if hassettings
-    set(handles.normsettings, 'Enable', 'on');
     % Set normsettings function name
     normsettingsfunc = strrep(normFunc, 'normalize', 'normsettings');
     setappdata(handles.normsettings, 'normsettingsfunc', normsettingsfunc);
+    if strcmpi(get(handles.(handlestring), 'Enable'), 'on')
+        set(handles.normsettings, 'Enable', 'on');
+    else
+        set(handles.normsettings, 'Enable', 'off');
+    end
 else
     set(handles.normsettings, 'Enable', 'off');
+    setappdata(handles.normsettings, 'normsettingsfunc', '');
 end
