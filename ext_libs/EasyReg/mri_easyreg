@@ -7,6 +7,7 @@ import numpy as np
 
 os.environ['TF_CPP_MIN_LOG_LEVEL'] = '3'
 os.environ['TF_USE_LEGACY_KERAS'] = '1'
+os.environ.setdefault('TF_FORCE_GPU_ALLOW_GROWTH', 'true')
 import voxelmorph as vxm
 import torch
 import nibabel as nib
@@ -295,6 +296,10 @@ def main():
         model.load_weights(path_model_registration_trained)
 
         pred = model.predict([Rlin.detach().cpu().numpy()[np.newaxis, ..., np.newaxis], Flin.detach().cpu().numpy()[np.newaxis, ..., np.newaxis]])
+        del model
+        keras.backend.clear_session()
+        if device.type == 'cuda':
+            torch.cuda.empty_cache()
 
         r2f_field = torch.tensor(np.squeeze(pred[0]), device=device)
         f2r_field = torch.tensor(np.squeeze(pred[1]), device=device)

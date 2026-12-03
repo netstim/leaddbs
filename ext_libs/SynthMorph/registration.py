@@ -4,6 +4,7 @@ import numpy as np
 import surfa as sf
 
 os.environ['TF_USE_LEGACY_KERAS'] = '1'
+os.environ.setdefault('TF_FORCE_GPU_ALLOW_GROWTH', 'true')
 import tensorflow as tf
 import voxelmorph as vxm
 
