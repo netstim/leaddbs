@@ -1579,10 +1579,8 @@ else
 end
 
 input_transform = fullfile(source_patient_path,which_file);
-[~,output_filename,~] = fileparts(expectedPair);
 if ~isfile(expectedPair)
-    fprintf('Pair file missing: %s. Generating...\n', expectedPair);
-    ea_slicer_invert_transform(input_transform, ref, expectedPair)
-    disp(['Renaming file ' output_filename ' to ' bids_name]);
-    movefile(expectedPair,fullfile(new_path,[patient_name,'_',bids_name]));
+    out_file = fullfile(new_path, [patient_name, '_', bids_name]);
+    fprintf('Pair file missing: %s. Generating %s...\n', expectedPair, out_file);
+    ea_itk_invert_transform(input_transform, ref, out_file, verbose=true);
 end
