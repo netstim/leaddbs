@@ -6,6 +6,8 @@ ea_mkdir(fileparts(cfg.outputbase));
 ea_mkdir(fileparts(cfg.outputimage));
 
 ants_transforms = dir(fullfile(fileparts(cfg.outputbase), '*_desc-ants.*'));
+% Skip hidden files, e.g. macOS metadata files (._filename) on exFAT/FAT/network drives
+ants_transforms = ants_transforms(~startsWith({ants_transforms.name}, '.'));
 
 refinewarp = 0;
 if ~isempty(ants_transforms) % prior ANTs transform found.
