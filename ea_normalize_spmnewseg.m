@@ -48,8 +48,11 @@ movefile([directory, 'c3', preopAnchorName], setBIDSEntity(preopImages{1}, 'mod'
 
 % Deformation fields to itk
 ea_mkdir(fileparts(options.subj.norm.transform.forwardBaseName));
-ea_spm_fwd_displacement_field_to_ants([directory, 'y_', preopAnchorName], [options.subj.norm.transform.forwardBaseName, 'ants.nii.gz']);
-ea_slicer_invert_transform([options.subj.norm.transform.forwardBaseName, 'ants.nii.gz'], options.subj.coreg.anat.preop.(options.subj.AnchorModality), [options.subj.norm.transform.inverseBaseName, 'ants.nii.gz']);
+fwd_ants_nii = [options.subj.norm.transform.forwardBaseName, 'ants.nii'];
+ea_spm_fwd_displacement_field_to_ants([directory, 'y_', preopAnchorName], fwd_ants_nii);
+ea_itk_invert_transform(fwd_ants_nii, options.subj.coreg.anat.preop.(options.subj.AnchorModality), [options.subj.norm.transform.inverseBaseName, 'ants.nii.gz'], verbose=true);
+gzip(fwd_ants_nii);
+delete(fwd_ants_nii);
 delete([directory, 'y_', preopAnchorName])
 delete([directory, 'iy_', preopAnchorName])
 

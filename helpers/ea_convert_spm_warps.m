@@ -5,8 +5,11 @@ forwardBaseName = subj.norm.transform.forwardBaseName;
 inverseBaseName = subj.norm.transform.inverseBaseName;
 
 if isfile([forwardBaseName, 'spm.nii'])
-    ea_spm_fwd_displacement_field_to_ants([forwardBaseName, 'spm.nii'], [forwardBaseName, 'ants.nii.gz']);
-    ea_slicer_invert_transform([forwardBaseName, 'ants.nii.gz'], subj.coreg.anat.preop.(subj.AnchorModality), [inverseBaseName, 'ants.nii.gz']);
+    fwd_ants_nii = [forwardBaseName, 'ants.nii'];
+    ea_spm_fwd_displacement_field_to_ants([forwardBaseName, 'spm.nii'], fwd_ants_nii);
+    ea_itk_invert_transform(fwd_ants_nii, subj.coreg.anat.preop.(subj.AnchorModality), [inverseBaseName, 'ants.nii.gz'], verbose=true);
+    gzip(fwd_ants_nii);
+    delete(fwd_ants_nii);
 
     ea_delete({[forwardBaseName, 'spm.nii']; [inverseBaseName, 'spm.nii']});
 end
