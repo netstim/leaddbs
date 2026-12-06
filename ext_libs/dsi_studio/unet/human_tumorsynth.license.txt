@@ -1,0 +1,51 @@
+TumorSynth model notice for DSI Studio
+
+This plugin uses TumorSynth model weights converted and compressed to DSI Studio .nz format. The original TumorSynth project and model weights are distributed under the TumorSynth Software License Agreement. The DSI Studio-specific converted package is distributed with DSI Studio under the DSI Studio License, while the original TumorSynth-derived material remains subject to the TumorSynth license. The converted file is provided for research use in DSI Studio and is not intended to imply endorsement by the TumorSynth authors or UCL.
+
+Original project:
+TumorSynth / mri_TumorSynth
+https://github.com/fprados/TumorSynth
+https://surfer.nmr.mgh.harvard.edu/fswiki/TumorSynth
+
+Original license:
+TumorSynth Software License Agreement, Version 1.0 (Adapted)
+https://github.com/fprados/TumorSynth/blob/main/LICENSE.txt
+
+Required redistribution statement:
+All or portions of this licensed product (the "Software") have been obtained under license from University College London (UCL) and are subject to the following terms and conditions.
+
+Converted and compressed model:
+The model weights included with DSI Studio were converted from TumorSynth model weights into DSI Studio's compressed .nz format. The conversion changes the storage format, compression method, metadata, and runtime packaging for compatibility with DSI Studio.
+
+The converted .nz file is a derived work based on the original TumorSynth model weights. It does not imply that the converted model is an original DSI Studio model, nor does it remove or replace the rights, restrictions, attribution requirements, or disclaimers of the original TumorSynth license.
+
+DSI Studio-specific license notice:
+DSI Studio is distributed under its own license. The DSI Studio-specific conversion, compression, packaging, metadata, and redistribution format of this derived .nz model file are provided under the DSI Studio License, to the extent permitted by the TumorSynth Software License Agreement and applicable law.
+
+Nothing in the DSI Studio License grants additional rights to the original TumorSynth project, original TumorSynth model weights, UCL-owned materials, third-party software, or any other materials not created by DSI Studio. Users receiving this converted model must comply with both:
+1. The TumorSynth Software License Agreement for the original TumorSynth-derived material.
+2. The DSI Studio License for the DSI Studio-specific converted and compressed package.
+
+Attribution:
+TumorSynth is maintained by University College London (UCL). Copyright, attribution, and ownership notices from the original TumorSynth project should be preserved.
+
+Redistribution requirements:
+If redistributing the converted model, include the TumorSynth license text with the distribution. Preserve copyright notices and attributions. Clearly mark the .nz file as a modified, compressed, and converted version of the original TumorSynth model weights, and do not misrepresent it as the original model file.
+
+Third-party software:
+The TumorSynth license does not grant rights to third-party software. DSI Studio distribution should not imply that third-party dependencies, external software, or data used by TumorSynth are redistributed under this notice unless their licenses separately allow it.
+
+Use limitation and disclaimer:
+The TumorSynth license states that the software is intended for research purposes only, has not been reviewed or approved by regulatory bodies, and that clinical applications are not recommended. The software is provided as is, without warranty. Any commercialization is at the user's own risk and must comply with applicable laws and regulations.
+
+The converted DSI Studio .nz model is also provided as is, without warranty of any kind. DSI Studio does not make any claim that the converted model is suitable for clinical diagnosis, treatment planning, regulatory use, or commercial deployment unless such use is separately permitted by the applicable licenses and laws.
+
+No endorsement:
+The names, logos, or trademarks of UCL, TumorSynth, or contributors may not be used to suggest endorsement of DSI Studio or the converted model without prior written permission.
+
+Suggested citation:
+Please cite the TumorSynth publication when using this model:
+Wu J, Prados Carrasco F, et al. TumorSynth: Integrated Brain Tumor and Tissue Segmentation on Brain MRI Scans of Any Resolution and Contrast. Radiology: Imaging Cancer, 2026.
+
+
+
