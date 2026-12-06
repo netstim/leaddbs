@@ -50,10 +50,17 @@ for s=1:length(sfile)
 
             redotree=0;
             ctype='mat';
-        elseif exist([cfile,filesep,'data.fib.gz'],'file') % regular .fib.gz file
+        elseif exist([cfile,filesep,'data.fz'],'file') % .fz file
+            ftr=track_seed_gqi([cfile,filesep,'data.fz'],sfile{s});
+            fibers=ftr.fibers;
+            fidx=ftr.idx;
+            redotree=1;
+            ctype='fibgz';
+        elseif exist([cfile,filesep,'data.fib.gz'],'file') % legacy .fib.gz file
             ftr=track_seed_gqi([cfile,filesep,'data.fib.gz'],sfile{s});
             fibers=ftr.fibers;
-            redotree=0;
+            fidx=ftr.idx;
+            redotree=1;
             ctype='fibgz';
         else % connectome type not supported
             ea_error('Connectome file vanished or not supported!');
@@ -148,7 +155,7 @@ for s=1:length(sfile)
             map.img(uniqueImgInd) = map.img(uniqueImgInd) + fiberStr;
 
             ea_dispercent(1,'end');
-        else % if all is binary && using a .fib.gz file (i.e. all fibers go through seed already), can be much quicker.
+        else % if all is binary && using a .fz/.fib.gz file (i.e. all fibers go through seed already), can be much quicker.
             allfibcs=fibers(:,1:3);
             allfibcs=round(map.mat\[allfibcs,ones(size(allfibcs,1),1)]');
             topaint=sub2ind(mapsz,allfibcs(1,:),allfibcs(2,:),allfibcs(3,:));

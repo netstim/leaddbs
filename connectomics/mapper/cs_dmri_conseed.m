@@ -53,9 +53,15 @@ switch cmd
                         end
                     end
                     redotree=0;
-                elseif exist([cfile,filesep,'data.fib.gz'],'file') % regular .fib.gz file
+                elseif exist([cfile,filesep,'data.fz'],'file') % .fz file
+                    ftr=track_seed_gqi([cfile,filesep,'data.fz'],sfile{s});
+                    fibers=ftr.fibers;
+                    fidx=ftr.idx;
+                    redotree=1;
+                elseif exist([cfile,filesep,'data.fib.gz'],'file') % legacy .fib.gz file
                     ftr=track_seed_gqi([cfile,filesep,'data.fib.gz'],sfile{s});
                     fibers=ftr.fibers;
+                    fidx=ftr.idx;
                     redotree=1;
                 else % connectome type not supported
                     ea_error('Connectome file vanished or not supported!');

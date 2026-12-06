@@ -38,7 +38,28 @@ DSISTUDIO = ea_getExec([basedir, 'dsi_studio'], 'escapePath', 1);
 [~,ftrbase]=fileparts(options.prefs.FTR_unnormalized);
 % BIDS: Check for .fz file in connectomics/dMRI/
 connectomicsDir = fullfile(directory, 'connectomics', 'dMRI');
+if ~exist(connectomicsDir, 'dir')
+    mkdir(connectomicsDir);
+end
 fibFile = fullfile(connectomicsDir, [ftrbase, '.fz']);
+legacyFibFile = fullfile(connectomicsDir, [ftrbase, '.fib.gz']);
+if ~isfile(legacyFibFile) && isfile([directory, ftrbase, '.fib.gz'])
+    legacyFibFile = [directory, ftrbase, '.fib.gz'];
+end
+if ~isfile(fibFile) && isfile(legacyFibFile) && ~redo && ...
+        ~(isfield(options, 'overwriteapproved') && options.overwriteapproved)
+    disp('Converting legacy .fib.gz file to .fz...');
+    convcmd = [DSISTUDIO, ' --action=img', ...
+        ' --source=', ea_path_helper(legacyFibFile), ...
+        ' --output=', ea_path_helper(fibFile), ...
+        ' --overwrite=1'];
+    err = ea_runcmd(convcmd);
+    if ~err && isfile(fibFile)
+        ea_delete(legacyFibFile);
+    else
+        ea_warning('Failed to convert legacy .fib.gz file, rebuilding .fz from DWI...');
+    end
+end
 if ~isfile(fibFile) || redo || ...
         (isfield(options, 'overwriteapproved') && options.overwriteapproved)
     disp('Estimating ODF / preparing GQI...');
@@ -51,13 +72,14 @@ else
 end
 
 % BIDS: Use paths from connectomics/dMRI/ for FIB and output
+ftrFile = fullfile(connectomicsDir, [ftrbase, '.mat']);
+ea_delete(ftrFile);
 trkcmd=[DSISTUDIO,' --action=trk',...
     ' --method=0',...
-    ' --source=',ea_path_helper(fullfile(connectomicsDir, [ftrbase,'.fz'])),...
+    ' --source=',ea_path_helper(fibFile),...
     ' --seed=',ea_path_helper(maskPath),...
     ' --tract_count=', num2str(options.lc.struc.ft.dsistudio.fiber_count),...
-    ' --output=',ea_path_helper(fullfile(connectomicsDir, [ftrbase,'.mat'])),...
-    ' --dt_threshold=0.2',...
+    ' --output=',ea_path_helper(ftrFile),...
     ' --max_length=300.0',...
     ' --min_length=10.0',...
     ' --random_seed=0',...
@@ -70,30 +92,13 @@ if err
     ea_error(['Fibertracking with dsi_studio failed (error code=',num2str(err),').']);
 end
 
-ea_delete([directory,'ttrackingmask.txt']);
 % now store tract in lead-dbs format
 disp('Converting fibers...');
-fibinfo = load(fullfile(connectomicsDir, [ftrbase,'.mat']));
-
-% DEBUG: Check DSI Studio raw output
-fprintf('\n=== DEBUG: DSI Studio RAW OUTPUT ===\n');
-fprintf('Fields: %s\n', strjoin(fieldnames(fibinfo), ', '));
-fprintf('tracts size: [%d, %d]\n', size(fibinfo.tracts, 1), size(fibinfo.tracts, 2));
-fprintf('tracts range (DSI format, 0-based):\n');
-fprintf('  X: [%.2f, %.2f]\n', min(fibinfo.tracts(:,1)), max(fibinfo.tracts(:,1)));
-fprintf('  Y: [%.2f, %.2f]\n', min(fibinfo.tracts(:,2)), max(fibinfo.tracts(:,2)));
-fprintf('  Z: [%.2f, %.2f]\n', min(fibinfo.tracts(:,3)), max(fibinfo.tracts(:,3)));
-
+fibinfo = load(ftrFile);
 fibers = fibinfo.tracts';
 idx = double(fibinfo.length)';
 clear fibinfo
 b0 = spm_vol([directory,options.prefs.b0]);
-
-fprintf('\nTransposed fibers size: [%d, %d]\n', size(fibers, 1), size(fibers, 2));
-fprintf('b0.dim = [%d, %d, %d]\n', b0.dim(1), b0.dim(2), b0.dim(3));
-
-fprintf('DSI output range (0-based): X=[%.2f, %.2f], Y=[%.2f, %.2f], Z=[%.2f, %.2f]\n', ...
-    min(fibers(:,1)), max(fibers(:,1)), min(fibers(:,2)), max(fibers(:,2)), min(fibers(:,3)), max(fibers(:,3)));
 
 % Default orientation in DSI-Studio and TrackVis is LPS. Flip the
 % coordinates to make the orientation in the MAT file inline with b0 image.
@@ -115,11 +120,6 @@ end
 
 % Change ZERO-BASED indexing to ONE-BASED indexing.
 fibers(:,1:3) = fibers(:,1:3) + 1;
-
-fprintf('After flip and 1-based conversion:\n');
-fprintf('  X: [%.2f, %.2f] (expected: [1, %d])\n', min(fibers(:,1)), max(fibers(:,1)), b0.dim(1));
-fprintf('  Y: [%.2f, %.2f] (expected: [1, %d])\n', min(fibers(:,2)), max(fibers(:,2)), b0.dim(2));
-fprintf('  Z: [%.2f, %.2f] (expected: [1, %d])\n', min(fibers(:,3)), max(fibers(:,3)), b0.dim(3));
 
 if vizz
     figure
@@ -167,7 +167,8 @@ cmd = [DSISTUDIO,' --action=src --source=',ea_path_helper([directory,options.pre
        ' --bval=',ea_path_helper([directory,options.prefs.bval]),...
        ' --bvec=',ea_path_helper([directory,options.prefs.bvec]),...
        ' --output=',ea_path_helper(srcFile),...
-       ' --sort_b_table=0'];
+       ' --sort_b_table=0',...
+       ' --overwrite=1'];
 
 err = ea_runcmd(cmd);
 
@@ -181,6 +182,9 @@ if ~exist(connectomicsDir, 'dir')
     mkdir(connectomicsDir);
 end
 fibFile = fullfile(connectomicsDir, [ftrbase, '.fz']);
+ea_delete(fibFile);
+ea_delete(fullfile(connectomicsDir, [ftrbase, '.fib.gz']));
+ea_delete([directory, ftrbase, '.fib.gz']);
 cmd = [DSISTUDIO,' --action=rec --source=',ea_path_helper(srcFile),...
        ' --dti_ignore_high_b=1',...
        ' --mask=',ea_path_helper(maskPath),...
@@ -189,7 +193,8 @@ cmd = [DSISTUDIO,' --action=rec --source=',ea_path_helper(srcFile),...
        ' --check_btable=0',...
        ' --make_isotropic=0',...
        ' --other_output=fa,rd,iso,rdi',...
-       ' --output=',ea_path_helper(fibFile)];
+       ' --output=',ea_path_helper(fibFile),...
+       ' --overwrite=1'];
 
 err = ea_runcmd(cmd);
 ea_delete(srcFile);
