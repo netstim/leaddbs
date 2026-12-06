@@ -9,13 +9,14 @@ end
 
 % BIDS FIX: Generate brainmask directly from native anat image
 % This avoids dependency on potentially outdated normalization transformations
+anatFile = [directory, options.prefs.prenii_unnormalized];
+if ~isfile(anatFile)
+    ea_error('Please run coregistration for this subject first.');
+end
 brainmaskFile = fullfile(maskDir, 'brainmask.nii');
 
 if ~exist(brainmaskFile, 'file') || (isfield(options, 'overwriteapproved') && options.overwriteapproved)
     fprintf('Generating brain mask from native anatomical image...\n');
-    
-    % Use SPM segmentation to get GM, WM, CSF
-    anatFile = [directory, options.prefs.prenii_unnormalized];
     
     % Run SPM12 segmentation if tissue classes don't exist
     [anatDir, anatName] = fileparts(anatFile);
@@ -200,32 +201,16 @@ if docoreg
         % Rename saved transform for further use: canat2b0*.mat to anat2b0*.mat,
         % and b02canat*.mat to b02anat*.mat
         [~, anat] = ea_niifileparts(options.prefs.prenii_unnormalized);
-        fprintf('DEBUG: affinefile from ea_coregimages: ');
-        disp(affinefile);
-        fprintf('DEBUG: anat basename: %s\n', anat);
-        
         if ~isempty(affinefile) && iscell(affinefile) && ~isempty(affinefile{1})
             for i = 1:numel(affinefile)
                 oldPath = affinefile{i};
                 newPath = strrep(oldPath, ['c',anat], anat);
-                fprintf('DEBUG: Checking transform %d: %s\n', i, oldPath);
-                if ~strcmp(oldPath, newPath)
-                    if exist(oldPath, 'file')
-                        fprintf('DEBUG: Moving %s -> %s\n', oldPath, newPath);
-                        movefile(oldPath, newPath);
-                        affinefile{i} = newPath;
-                    else
-                        fprintf('DEBUG: WARNING - file does not exist: %s\n', oldPath);
-                    end
-                else
-                    fprintf('DEBUG: No rename needed (no c-prefix found)\n');
+                if ~strcmp(oldPath, newPath) && exist(oldPath, 'file')
+                    movefile(oldPath, newPath);
+                    affinefile{i} = newPath;
                 end
             end
-        else
-            fprintf('DEBUG: ERROR - affinefile is empty or invalid!\n');
         end
-        fprintf('DEBUG: Final affinefile: ');
-        disp(affinefile);
 
         movefile(fullfile(maskDir, 'cbrainmask.nii'), fullfile(maskDir, 'trackingmask.nii'));
         ea_delete(outAnat);

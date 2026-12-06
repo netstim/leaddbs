@@ -16,62 +16,6 @@ try
 	end
 end
 
-% BIDS: store norm params in normalization/transformations; legacy: subject root
-normDir = ea_connectome_normparams_dir(directory);
-if ~isfolder(normDir)
-    mkdir(normDir);
-end
-normFile = fullfile(normDir, 'y_ea_inv_normparams.nii');
-if ~exist(normFile, 'file')
-    fprintf('\nNo normalization found for fiber normalization. Running SPM12 normalization...\n');
-    
-    % Get anatomical image
-    anatFile = fullfile(directory, options.prefs.prenii_unnormalized);
-    
-    % Run SPM12 normalization (quick estimate)
-    matlabbatch{1}.spm.spatial.normalise.estwrite.subj.vol = {[anatFile, ',1']};
-    matlabbatch{1}.spm.spatial.normalise.estwrite.subj.resample = {[anatFile, ',1']};
-    matlabbatch{1}.spm.spatial.normalise.estwrite.eoptions.biasreg = 0.0001;
-    matlabbatch{1}.spm.spatial.normalise.estwrite.eoptions.biasfwhm = 60;
-    matlabbatch{1}.spm.spatial.normalise.estwrite.eoptions.tpm = {[spm('Dir'), '/tpm/TPM.nii']};
-    matlabbatch{1}.spm.spatial.normalise.estwrite.eoptions.affreg = 'mni';
-    matlabbatch{1}.spm.spatial.normalise.estwrite.eoptions.reg = [0 0.001 0.5 0.05 0.2];
-    matlabbatch{1}.spm.spatial.normalise.estwrite.eoptions.fwhm = 0;
-    matlabbatch{1}.spm.spatial.normalise.estwrite.eoptions.samp = 3;
-    matlabbatch{1}.spm.spatial.normalise.estwrite.woptions.bb = [-78 -112 -70; 78 76 85];
-    matlabbatch{1}.spm.spatial.normalise.estwrite.woptions.vox = [1 1 1];
-    matlabbatch{1}.spm.spatial.normalise.estwrite.woptions.interp = 4;
-    matlabbatch{1}.spm.spatial.normalise.estwrite.woptions.prefix = 'w';
-    
-    spm_jobman('run', {matlabbatch});
-    clear matlabbatch
-    
-    % SPM normalise.estwrite outputs the *forward* deformation (template -> subject).
-    % For mapping subject coords to MNI we need the *inverse* (subject -> template)
-    % in subject space. Create it via spm.util.defs and save as y_ea_inv_normparams.nii.
-    [anatDir, anatName] = fileparts(anatFile);
-    spmNormFile = fullfile(anatDir, ['y_', anatName, '.nii']);
-    forwardFile = fullfile(normDir, 'y_ea_normparams.nii');
-    if exist(spmNormFile, 'file')
-        movefile(spmNormFile, forwardFile);
-        % Create inverse deformation (subject -> MNI) in subject space for ea_map_coords.
-        % SPM "Image to base inverse on" (inv.space) must point to an existing file;
-        % use path that actually exists (.nii or .nii.gz) and no ",1" (SPM validates by file count).
-        anatForInv = ea_niigz(anatFile);
-        if ~exist(anatForInv, 'file')
-            ea_error('Anatomical image not found for inverse deformation: %s', anatForInv);
-        end
-        matlabbatch{1}.spm.util.defs.comp{1}.inv.comp{1}.def = {forwardFile};
-        matlabbatch{1}.spm.util.defs.comp{1}.inv.space = {anatForInv};
-        matlabbatch{1}.spm.util.defs.out{1}.savedef.ofname = 'ea_inv_normparams';
-        matlabbatch{1}.spm.util.defs.out{1}.savedef.savedir.saveusr = {normDir};
-        spm_jobman('run', {matlabbatch});
-        clear matlabbatch
-    end
-    
-    fprintf('Normalization complete.\n\n');
-end
-
 % get transform from b0 to anat and affine matrix of anat
 [refb0,refanat,refnorm,whichnormmethod]=ea_checktransform(options);
 
@@ -140,10 +84,6 @@ fprintf('\nNormalizing fibers...\n');
 fprintf('\nMapping from b0 to anat...\n');
 
 % LC-only: resolve real anatomical anchor (ignore SPM/coreg intermediates)
-prefsAnatBefore = '';
-if isfield(options.prefs, 'prenii_unnormalized')
-    prefsAnatBefore = options.prefs.prenii_unnormalized;
-end
 [options, ~, anatNameResolved] = ea_lc_resolve_anat_anchor(options);
 if isempty(anatNameResolved)
     ea_error('Anatomical anchor not found for fiber normalization. Please ensure a preprocessed T1/T2 exists.');
@@ -155,9 +95,10 @@ end
 anatName = anatNameResolved;
 
 searchDirs = {
+    fullfile(directory, 'coregistration', 'anat')
+    fullfile(directory, 'coregistration', 'transformations')
     fullfile(directory, 'preprocessing', 'anat')
     fullfile(directory, 'preprocessing', 'dwi')
-    fullfile(directory, 'coregistration', 'transformations')
     directory
 };
 
@@ -189,14 +130,6 @@ else
     end
     options.coregmr.method = coregmethod;
     
-    fprintf('DEBUG ea_normalize_fibers: Searching for transformation...\n');
-    fprintf('  b0Name: %s\n', b0Name);
-    fprintf('  anatName (resolved): %s\n', anatName);
-    if ~isempty(prefsAnatBefore)
-        fprintf('  prefs.prenii_unnormalized (before resolve): %s\n', prefsAnatBefore);
-    end
-    fprintf('  coregmethod: %s\n', lower(coregmethod));
-    
     transform = {};
     patternExact = [b0Name, '2', anatName, '_', lower(coregmethod), '*.mat'];
     
@@ -204,20 +137,15 @@ else
         if ~exist(searchDirs{iDir}, 'dir')
             continue;
         end
-        fprintf('  Searching in: %s\n', searchDirs{iDir});
-        fprintf('  Pattern: %s\n', patternExact);
         files = dir(fullfile(searchDirs{iDir}, patternExact));
-        fprintf('  Found %d files\n', length(files));
         if ~isempty(files)
             transform = {fullfile(searchDirs{iDir}, files(end).name)};
-            fprintf('  Using: %s\n', transform{1});
             break;
         end
     end
     
     % Fallback: forward mats starting with b0Name2anatName_ + method token
     if isempty(transform)
-        fprintf('  Exact pattern missed; trying fallback prefix-search...\n');
         fwdPrefix = [b0Name, '2', anatName, '_'];
         for iDir = 1:length(searchDirs)
             if ~exist(searchDirs{iDir}, 'dir')
@@ -234,7 +162,6 @@ else
             end
             if ~isempty(hits)
                 transform = hits(end);
-                fprintf('  Fallback using: %s\n', transform{1});
                 break;
             end
         end
@@ -297,14 +224,6 @@ end
 
 wfibsvox_anat = wfibsvox_anat';
 
-% DEBUG: Check transformation results
-fprintf('DEBUG: Original fibers size: %d x %d\n', size(fibers));
-fprintf('DEBUG: Transformed anat fibers size: %d x %d\n', size(wfibsvox_anat));
-fprintf('DEBUG: Anat fibers range: X=[%.2f, %.2f], Y=[%.2f, %.2f], Z=[%.2f, %.2f]\n', ...
-    min(wfibsvox_anat(:,1)), max(wfibsvox_anat(:,1)), ...
-    min(wfibsvox_anat(:,2)), max(wfibsvox_anat(:,2)), ...
-    min(wfibsvox_anat(:,3)), max(wfibsvox_anat(:,3)));
-
 % BIDS: Save intermediate anat-space fibers in connectomics/dMRI/
 connectomicsDir = fullfile(directory, 'connectomics', 'dMRI');
 if ~exist(connectomicsDir, 'dir')
@@ -361,14 +280,6 @@ end
 
 wfibsmm_mni = wfibsmm_mni';
 wfibsvox_mni = wfibsvox_mni';
-
-% DEBUG: Check MNI transformation results
-fprintf('DEBUG: MNI mm fibers size: %d x %d\n', size(wfibsmm_mni));
-fprintf('DEBUG: MNI mm fibers range: X=[%.2f, %.2f], Y=[%.2f, %.2f], Z=[%.2f, %.2f]\n', ...
-    min(wfibsmm_mni(:,1)), max(wfibsmm_mni(:,1)), ...
-    min(wfibsmm_mni(:,2)), max(wfibsmm_mni(:,2)), ...
-    min(wfibsmm_mni(:,3)), max(wfibsmm_mni(:,3)));
-fprintf('DEBUG: MNI vox fibers size: %d x %d\n', size(wfibsvox_mni));
 
 fprintf('\nNormalization done.\n');
 
@@ -427,26 +338,17 @@ directory=[options.root,options.patientname,filesep];
 
 % check normalization routine used, determine template
 [whichnormmethod,refnorm]=ea_whichnormmethod(directory);
-
-% BIDS FIX: If no method detected but y_ea_inv_normparams.nii exists, assume SPM12
 if isempty(whichnormmethod)
-    normDir = ea_connectome_normparams_dir(directory);
-    normFile = fullfile(normDir, 'y_ea_inv_normparams.nii');
-    if exist(normFile, 'file')
-        fprintf('Normalization file found, assuming SPM12 method...\n');
-        whichnormmethod = 'SPM12';
-        % Use default template
-        spacedef = ea_getspacedef;
-        refnorm = [ea_space, spacedef.templates{1}, '.nii'];
-    else
-        ea_error('Please run normalization for this subject first.');
-    end
+    ea_error('Please run normalization for this subject first.');
 end
 
 % determine the refimage for b0 and anat space visualization
 % Primary definition (classic Lead-DBS behaviour)
 refb0 = [directory, options.prefs.b0];
 refanat = [directory, options.prefs.prenii_unnormalized];
+if ~isfile(refanat)
+    ea_error('Please run coregistration for this subject first.');
+end
 
 % BIDS fix: if the expected b0 image in the subject root does not exist,
 % search common preprocessing/coregistration locations for a suitable b0.

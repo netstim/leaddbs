@@ -305,105 +305,39 @@ if contains(directory, ['derivatives', filesep, 'leaddbs'])
             end
         end
 
-        % Anatomical anchor: Copy from rawdata to preprocessing/anat if not present
-        % Ensure preprocessing/anat exists
-        if ~isfolder(preprocAnatDir)
-            mkdir(preprocAnatDir);
+        % Anatomical anchor: Use coregistered anchorNative image from BIDSFetcher
+        anatPath = '';
+        if isfield(options, 'subj') && isfield(options.subj, 'AnchorModality') && ...
+                isfield(options.subj, 'preopAnat') && ...
+                isfield(options.subj.preopAnat, options.subj.AnchorModality) && ...
+                isfield(options.subj.preopAnat.(options.subj.AnchorModality), 'coreg')
+            anatPath = options.subj.preopAnat.(options.subj.AnchorModality).coreg;
         end
 
-        % Search for anatomical files in preprocessing/anat first
-        % EXCLUDE SPM segmentation files (c1, c2, c3 prefix) and preprocessed files
-        anatFiles = dir(fullfile(preprocAnatDir, '*_T1w.nii'));
-        if isempty(anatFiles)
-            anatFiles = dir(fullfile(preprocAnatDir, '*_T2w.nii'));
-        end
-
-        % Filter out preprocessed versions immediately
-        if ~isempty(anatFiles)
-            validAnatFiles = [];
-            for i = 1:length(anatFiles)
-                fname = anatFiles(i).name;
-                if ~startsWith(fname, {'c', 'r', 'sr', 'mean'})
-                    validAnatFiles = [validAnatFiles; anatFiles(i)];
-                end
-            end
-            anatFiles = validAnatFiles;
-        end
-
-        % If not found, copy from rawdata
-        if isempty(anatFiles)
-            fprintf('No anatomical files found in preprocessing/anat, checking rawdata...\n');
-            % Navigate from derivatives/leaddbs/sub-XXX to rawdata/sub-XXX
-            derivLeaddbsDir = fileparts(options.subj.subjDir); % .../derivatives/leaddbs
-            derivDir = fileparts(derivLeaddbsDir); % .../derivatives
-            datasetRoot = fileparts(derivDir); % dataset root
-            rawDataDir = fullfile(datasetRoot, 'rawdata', ['sub-', options.subj.subjId]);
-            fprintf('Looking in: %s\n', rawDataDir);
-
-            rawAnatFiles = dir(fullfile(rawDataDir, '**', '*_T1w.nii.gz'));
-            if isempty(rawAnatFiles)
-                rawAnatFiles = dir(fullfile(rawDataDir, '**', '*_T1w.nii'));
-            end
-            if isempty(rawAnatFiles)
-                rawAnatFiles = dir(fullfile(rawDataDir, '**', '*_T2w.nii.gz'));
-            end
-            if isempty(rawAnatFiles)
-                rawAnatFiles = dir(fullfile(rawDataDir, '**', '*_T2w.nii'));
-            end
-
-            if ~isempty(rawAnatFiles)
-                srcAnat = fullfile(rawAnatFiles(1).folder, rawAnatFiles(1).name);
-                [~, anatBaseName, anatExt] = fileparts(rawAnatFiles(1).name);
-                if strcmp(anatExt, '.gz')
-                    [~, anatBaseName] = fileparts(anatBaseName);
-                end
-                targetAnat = fullfile(preprocAnatDir, [anatBaseName, '.nii']);
-
-                fprintf('Copying anatomical data from rawdata to preprocessing/anat...\n');
-                if endsWith(srcAnat, '.gz')
-                    copyfile(srcAnat, [targetAnat, '.gz']);
-                    gunzip([targetAnat, '.gz']);
-                    delete([targetAnat, '.gz']);
-                else
-                    copyfile(srcAnat, targetAnat);
-                end
-                fprintf('Anatomical data copied successfully.\n');
-
-                anatFiles = dir(fullfile(preprocAnatDir, '*_T1w.nii'));
-                if isempty(anatFiles)
-                    anatFiles = dir(fullfile(preprocAnatDir, '*_T2w.nii'));
-                end
-            end
-        end
-
-        % Filter out SPM tissue class files (c1, c2, c3, etc.) and preprocessed files (r*, sr*, mean*)
-        if ~isempty(anatFiles)
-            validFiles = {};
-            for i = 1:length(anatFiles)
-                fname = anatFiles(i).name;
-                % Keep only if it doesn't start with c, r, sr, mean
-                if ~startsWith(fname, {'c', 'r', 'sr', 'mean'})
-                    validFiles{end+1} = fullfile(anatFiles(i).folder, anatFiles(i).name);
-                end
-            end
-            if ~isempty(validFiles)
-                options.prefs.prenii_unnormalized = strrep(validFiles{1}, [options.subj.subjDir, filesep], '');
-            end
-        end
-
-        if ~isfield(options.prefs, 'prenii_unnormalized') || isempty(options.prefs.prenii_unnormalized)
-            % No preprocessed anat found - try coregistration/anat directory
+        % Fallback when BIDSFetcher preopAnat is unavailable (e.g. derivatives-only folder)
+        if isempty(anatPath)
             coregAnatDir = fullfile(options.subj.subjDir, 'coregistration', 'anat');
-            anatFiles = dir(fullfile(coregAnatDir, '*space-anchorNative*T1w.nii'));
-            if isempty(anatFiles)
-                anatFiles = dir(fullfile(coregAnatDir, '*space-anchorNative*T2w.nii'));
+            candPatterns = {'*space-anchorNative*desc-preproc*T1w.nii', '*space-anchorNative*T1w.nii', ...
+                            '*space-anchorNative*desc-preproc*T2w.nii', '*space-anchorNative*T2w.nii'};
+            if isfolder(coregAnatDir)
+                for pIdx = 1:numel(candPatterns)
+                    hits = dir(fullfile(coregAnatDir, candPatterns{pIdx}));
+                    for hIdx = 1:numel(hits)
+                        [~, base] = fileparts(hits(hIdx).name);
+                        if isempty(regexp(base, '^(c[1-5]|w|r|sr|mean)', 'once')) && ...
+                                ~contains(base, 'dwi', 'IgnoreCase', true) && ...
+                                ~contains(base, {'b02', '2c1', '2c2', '2c3', '2sub-'})
+                            anatPath = fullfile(hits(hIdx).folder, hits(hIdx).name);
+                            break;
+                        end
+                    end
+                    if ~isempty(anatPath), break; end
+                end
             end
-            if ~isempty(anatFiles)
-                anatPath = fullfile(anatFiles(1).folder, anatFiles(1).name);
-                options.prefs.prenii_unnormalized = strrep(anatPath, [options.subj.subjDir, filesep], '');
-            else
-                warning('No anatomical files found in %s or %s - using default', preprocAnatDir, coregAnatDir);
-            end
+        end
+
+        if ~isempty(anatPath)
+            options.prefs.prenii_unnormalized = erase(anatPath, [options.subj.subjDir, filesep]);
         end
     catch ME
         warning('Failed to set BIDS anatomical path: %s', ME.message);
