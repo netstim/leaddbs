@@ -313,10 +313,12 @@ if ~strcmp(options.patientname,'No Patient Selected') && ~isempty(options.patien
             % coregistration loop runs. B0->T1 coregistration itself is
             % handled by ea_coregpreopmr below (B0 is now a regular
             % modality injected into options.subj.coreg.anat.preop).
-            try
-                ea_exportb0(options);
-            catch MEb0
-                warning('Lead-Connectome DWI preparation: automatic b0 export failed (%s). Proceeding with existing configuration.', MEb0.message);
+            if ~isfile(fullfile(options.subj.subjDir, options.prefs.b0))
+                try
+                    ea_exportb0(options);
+                catch MEb0
+                    warning('Lead-Connectome DWI preparation: automatic b0 export failed (%s). Proceeding with existing configuration.', MEb0.message);
+                end
             end
 
             % Create the FA (DWI space) BEFORE the B0 coregistration, so that
@@ -327,6 +329,12 @@ if ~strcmp(options.patientname,'No Patient Selected') && ~isempty(options.patien
                 catch MEfa
                     warning('Lead-Connectome DWI preparation: FA export failed (%s). Proceeding.', MEfa.message);
                 end
+            end
+
+            % ea_getptopts only registers B0 once the volume exists.
+            % Refresh so coregistration and checkreg see that path.
+            if isfile(fullfile(options.subj.subjDir, options.prefs.b0))
+                options = ea_getptopts(options.subj.subjDir, options);
             end
         end
 

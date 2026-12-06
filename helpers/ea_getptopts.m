@@ -13,7 +13,9 @@ if endsWith(directory, filesep)
 end
 
 options.earoot = ea_getearoot;
-options.native = 0;
+if ~isfield(options, 'native')
+    options.native = 0;
+end
 
 if contains(directory, ['derivatives', filesep, 'leaddbs'])
     % Construct BIDS class, get subjId
@@ -157,11 +159,7 @@ if contains(directory, ['derivatives', filesep, 'leaddbs'])
 
         % If not found, copy from rawdata
         if isempty(boldFiles)
-            % Navigate from derivatives/leaddbs/sub-XXX to rawdata/sub-XXX
-            derivLeaddbsDir = fileparts(options.subj.subjDir); % .../derivatives/leaddbs
-            derivDir = fileparts(derivLeaddbsDir); % .../derivatives
-            datasetRoot = fileparts(derivDir); % dataset root
-            rawDataDir = fullfile(datasetRoot, 'rawdata', ['sub-', options.subj.subjId]);
+            rawDataDir = fullfile(BIDSRoot, 'rawdata', ['sub-', options.subj.subjId]);
             rawBoldFiles = dir(fullfile(rawDataDir, '**', '*_bold.nii.gz'));
             if isempty(rawBoldFiles)
                 rawBoldFiles = dir(fullfile(rawDataDir, '**', '*_bold.nii'));
@@ -217,7 +215,7 @@ if contains(directory, ['derivatives', filesep, 'leaddbs'])
 
         if isempty(dwiFiles)
             % If not found, look in rawdata (search recursively)
-            rawDataDir = fullfile(fileparts(fileparts(options.subj.subjDir)), 'rawdata', ['sub-', options.subj.subjId]);
+            rawDataDir = fullfile(BIDSRoot, 'rawdata', ['sub-', options.subj.subjId]);
             rawDwiFiles = dir(fullfile(rawDataDir, '**', '*_dwi.nii.gz'));
             rawDwiFiles = rawDwiFiles(~strncmp({rawDwiFiles.name}, '._', 2));
             if isempty(rawDwiFiles)
@@ -299,6 +297,7 @@ if contains(directory, ['derivatives', filesep, 'leaddbs'])
                 % b0 and fa will be generated in same directory
                 options.prefs.b0 = fullfile('preprocessing', 'dwi', ['sub-', subjId, '_ses-preop_b0.nii']);
                 options.prefs.fa = fullfile('preprocessing', 'dwi', ['sub-', subjId, '_ses-preop_fa.nii']);
+                options.prefs.fa2anat = fullfile('coregistration', 'anat', ['sub-', subjId, '_ses-preop_space-anchorNative_fa.nii']);
                 % Fiber tracking output (BIDS: stored in connectomics/dMRI/)
                 options.prefs.FTR_unnormalized = fullfile('connectomics', 'dMRI', 'FTR.mat');
                 options.prefs.FTR_normalized   = fullfile('connectomics', 'dMRI', 'FTR_normalized.mat');
