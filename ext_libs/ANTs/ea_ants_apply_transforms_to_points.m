@@ -46,39 +46,105 @@ applyTransformsToPoints = ea_getExec([basedir, 'antsApplyTransformsToPoints'], e
 
 uuid = ea_generate_uuid;
 
-input_file = [tempdir, 'tmpin_', uuid, '.csv'];
-output_file = [tempdir, 'tmpout_', uuid, '.csv'];
+input_file = [tempdir, 'tmpin_', uuid, '.mha'];
+output_file = [tempdir, 'tmpout_', uuid, '.mha'];
 
 cmd = [applyTransformsToPoints, ...
     ' --dimensionality 3' ...   % dimensionality
     ' --precision 0' ...    % single precision
-    ' --input ',  ea_path_helper(input_file) ...  % input csv file with x,y,z,t (at least) as the column header
-    ' --output ', ea_path_helper(output_file) ...    % warped output csv file
+    ' --compress-output 0' ... % write uncompressed mha for fast I/O
+    ' --input ',  ea_path_helper(input_file) ...  % input 2D binary mha file (N x 3)
+    ' --output ', ea_path_helper(output_file) ...    % warped output mha file
     tstring];
 
-ea_writecsv(input_file, points);
+if isa(points, 'single')
+    outType = 'single';
+else
+    outType = 'double';
+end
+
+ea_writemha(input_file, points);
 
 ea_runcmd(cmd);
 
-pointsw = ea_readcsv(output_file);
+pointsw = ea_readmha(output_file, outType);
 
 ea_delete(input_file);
 ea_delete(output_file)
 
 
-function coord = ea_readcsv(pth)
-fid = fopen(pth);
-C = textscan(fid,'%f %f %f %f','commentStyle', '#','delimiter', ',','Headerlines',1);
-fclose(fid);
-coord = cell2mat(C(1:3));
-
-
-function ea_writecsv(pth,input)
-fid = fopen(pth,'w');
-try
-    fprintf(fid,'x,y,z,t \n');
-catch
-    ea_error(['Cannot open file for writing at ',pth,'.']);
+function ea_writemha(pth, input)
+fid = fopen(pth, 'wb');
+if fid < 0
+    ea_error(['Cannot open file for writing at ', pth, '.']);
 end
-fprintf(fid,'%.9f, %.9f, %.9f, 0\n',input'); % transpose needed for 'fprintf': matrix column to file row
-fclose(fid);
+cleaner = onCleanup(@() fclose(fid));
+
+fprintf(fid, 'ObjectType = Image\n');
+fprintf(fid, 'NDims = 2\n');
+fprintf(fid, 'BinaryData = True\n');
+fprintf(fid, 'BinaryDataByteOrderMSB = False\n');
+fprintf(fid, 'CompressedData = False\n');
+fprintf(fid, 'DimSize = %d %d\n', size(input, 1), size(input, 2));
+fprintf(fid, 'ElementType = MET_FLOAT\n');
+fprintf(fid, 'ElementDataFile = LOCAL\n');
+fwrite(fid, single(input), 'single', 'ieee-le');
+
+
+function coord = ea_readmha(pth, outType)
+fid = fopen(pth, 'rb');
+if fid < 0
+    ea_error(['Cannot open file for reading at ', pth, '.']);
+end
+cleaner = onCleanup(@() fclose(fid));
+
+dimSize = [];
+isCompressed = false;
+isMSB = false;
+elemType = 'MET_FLOAT';
+
+while true
+    line = fgetl(fid);
+    if ~ischar(line)
+        ea_error(['Unexpected end of header in ', pth, '.']);
+    end
+    tokens = regexp(strtrim(line), '^([^=]+?)\s*=\s*(.*)$', 'tokens', 'once');
+    if isempty(tokens)
+        continue;
+    end
+    key = tokens{1};
+    val = tokens{2};
+    switch key
+        case 'DimSize'
+            dimSize = sscanf(val, '%d')';
+        case 'CompressedData'
+            isCompressed = strcmpi(val, 'True');
+        case 'BinaryDataByteOrderMSB'
+            isMSB = strcmpi(val, 'True');
+        case 'ElementType'
+            elemType = val;
+        case 'ElementDataFile'
+            break;
+    end
+end
+
+switch elemType
+    case 'MET_FLOAT'
+        matlabType = 'single';
+    case 'MET_DOUBLE'
+        matlabType = 'double';
+    otherwise
+        ea_error(['Unsupported MHA ElementType: ', elemType]);
+end
+
+if isCompressed
+    ea_error(['Compressed MHA output is not supported: ', pth]);
+end
+
+machineFmt = 'ieee-le';
+if isMSB
+    machineFmt = 'ieee-be';
+end
+
+coord = fread(fid, dimSize, [matlabType, '=>', outType], 0, machineFmt);
+coord = coord(:, 1:3);
