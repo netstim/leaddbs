@@ -404,20 +404,27 @@ if ~strcmp(options.patientname,'No Patient Selected') && ~isempty(options.patien
     end
 
     if options.checkreg
-        % Ensure B0/FA are injected into options even when coregistration was not rerun.
+        hasScopedCheckreg = isfield(options, 'checkreganat') || ...
+            isfield(options, 'checkregdmri') || isfield(options, 'checkregfmri');
+        doCheckregAnat = ~hasScopedCheckreg || (isfield(options, 'checkreganat') && options.checkreganat);
+        doCheckregDmri = isfield(options, 'checkregdmri') && options.checkregdmri;
+
+        % Ensure B0/FA are injected into options when dMRI checkreg is requested.
         % Also when 'fa' points to a file that does not exist (e.g. an FA imported
         % as anatomical image), so the DWI-derived FA (B0 transform) is used.
-        if ~isfield(options.subj.coreg.anat.preop, 'b0') || ~isfield(options.subj.coreg.anat.preop, 'fa') || ...
-                ~isfile(options.subj.coreg.anat.preop.fa)
+        if doCheckregDmri && (~isfield(options.subj.coreg.anat.preop, 'b0') || ...
+                ~isfield(options.subj.coreg.anat.preop, 'fa') || ...
+                ~isfile(options.subj.coreg.anat.preop.fa))
             options = ea_getptopts(options.subj.subjDir, options);
         end
 
         % Export checkreg figures
-        if isempty(ea_regexpdir([options.subj.coregDir, filesep, 'checkreg'], '^(?!\.).*\.png$'))
+        if (doCheckregAnat || doCheckregDmri) && ...
+                isempty(ea_regexpdir([options.subj.coregDir, filesep, 'checkreg'], '^(?!\.).*\.png$'))
             ea_gencheckregfigs(options, 'coreg');
         end
 
-        if isempty(ea_regexpdir([options.subj.normDir, filesep, 'checkreg'], '^(?!\.).*\.png$'))
+        if doCheckregAnat && isempty(ea_regexpdir([options.subj.normDir, filesep, 'checkreg'], '^(?!\.).*\.png$'))
             ea_gencheckregfigs(options, 'norm');
         end
 
@@ -427,7 +434,7 @@ if ~strcmp(options.patientname,'No Patient Selected') && ~isempty(options.patien
         e=evalin('base', 'checkregempty');
         evalin('base',' clear checkregempty');
 
-        if e && ~ea_reglocked(options, options.subj.brainshift.anat.scrf) ...
+        if doCheckregAnat && e && ~ea_reglocked(options, options.subj.brainshift.anat.scrf) ...
                 && isfile(options.subj.brainshift.transform.instore)
             ea_subcorticalrefine(options);
         end

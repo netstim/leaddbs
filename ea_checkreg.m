@@ -59,46 +59,74 @@ handles.patientname.String = options.subj.subjId;
 
 set(handles.normsettings, 'Visible', 'off');
 
-% Get coregistered pre-op images (except for the anchor image)
+% Determine which checkreg scopes were requested (anatomical, dMRI, fMRI)
+hasScopedFlags = isfield(options, 'checkreganat') || ...
+    isfield(options, 'checkregdmri') || isfield(options, 'checkregfmri');
+if hasScopedFlags
+    doAnat = isfield(options, 'checkreganat') && logical(options.checkreganat);
+    doDmri = isfield(options, 'checkregdmri') && logical(options.checkregdmri);
+    doFmri = isfield(options, 'checkregfmri') && logical(options.checkregfmri);
+else
+    % Direct ea_checkreg(options) calls default to anatomical review
+    doAnat = true;
+    doDmri = false;
+    doFmri = false;
+end
+
+% Get coregistered pre-op images (except for the anchor image), split by anat vs dMRI
 preopCoregImages = get_ordered_preop_coreg_images(options);
+isDmri = cellfun(@is_dmri_modality, preopCoregImages);
+anatPreopCoregImages = preopCoregImages(~isDmri);
+dmriCoregImages = preopCoregImages(isDmri);
 
 % Get coregistered post-op images
 if strcmp(options.subj.postopModality, 'CT')
-    postopCoregImages = options.subj.coreg.anat.postop.tonemapCT;
+    postopCoregImages = {options.subj.coreg.anat.postop.tonemapCT};
 elseif strcmp(options.subj.postopModality, 'MRI')
     postopCoregImages = struct2cell(options.subj.coreg.anat.postop);
 else
-    postopCoregImages = [];
+    postopCoregImages = {};
 end
 
 % Get normalized pre-op anchor image
-preopNormImage = options.subj.norm.anat.preop.(options.subj.AnchorModality);
+preopNormImage = {options.subj.norm.anat.preop.(options.subj.AnchorModality)};
 
 % Get brain shift corrected image
 if isfield(options.subj, 'brainshift')
-    brainshiftImage = options.subj.brainshift.anat.scrf;
+    brainshiftImage = {options.subj.brainshift.anat.scrf};
 else
-    brainshiftImage = [];
+    brainshiftImage = {};
 end
 
-% List pf images for checkreg
-checkregImages = [preopCoregImages; postopCoregImages; preopNormImage; brainshiftImage];
-if isfield(options, 'overwriteapproved') && options.overwriteapproved
-    checkregImages = checkregImages(cellfun(@(f) isfile(f), checkregImages));
-else
-    checkregImages = checkregImages(cellfun(@(f) (ea_reglocked(options, f)~=1 || ismember(ea_getmodality(f), {'b0','fa'})) & isfile(f), checkregImages));
+% Assemble list of images for checkreg according to requested scopes
+checkregImages = {};
+if doAnat
+    anatImages = [anatPreopCoregImages; postopCoregImages; preopNormImage; brainshiftImage];
+    if isfield(options, 'overwriteapproved') && options.overwriteapproved
+        anatImages = anatImages(cellfun(@isfile, anatImages));
+    else
+        anatImages = anatImages(cellfun(@(f) ea_reglocked(options, f)~=1 & isfile(f), anatImages));
+    end
+    checkregImages = [checkregImages; anatImages];
+end
+
+if doDmri
+    dmriImages = dmriCoregImages(cellfun(@isfile, dmriCoregImages));
+    checkregImages = [checkregImages; dmriImages];
 end
 
 % fMRI
-restfiles = dir([options.root,options.patientname,filesep,options.prefs.rest_searchstring]);
-options.prefs.n_rest = numel(restfiles);
-b0restanchor = cell(length(checkregImages),1);
-for irest = 1:options.prefs.n_rest
-    % Set filenames for this iteration
-    if exist(['r',ea_stripext(restfiles(irest).name),'_t1'],'file')
-        if ~ea_reglocked(options,['r',ea_stripext(restfiles(irest).name),'_t1'])
-            checkregImages = [checkregImages;{['r',ea_stripext(restfiles(irest).name),'_t1']}];
-            b0restanchor{length(checkregImages)} = ['mean',restfiles(irest).name];
+b0restanchor = cell(length(checkregImages), 1);
+if doFmri && isfield(options.prefs, 'rest_searchstring')
+    restfiles = dir([options.root,options.patientname,filesep,options.prefs.rest_searchstring]);
+    options.prefs.n_rest = numel(restfiles);
+    for irest = 1:options.prefs.n_rest
+        % Set filenames for this iteration
+        if exist(['r',ea_stripext(restfiles(irest).name),'_t1'],'file')
+            if ~ea_reglocked(options,['r',ea_stripext(restfiles(irest).name),'_t1'])
+                checkregImages = [checkregImages;{['r',ea_stripext(restfiles(irest).name),'_t1']}];
+                b0restanchor{length(checkregImages)} = ['mean',restfiles(irest).name];
+            end
         end
     end
 end
@@ -241,8 +269,10 @@ else % normal anatomical 2 anatomical registration
         % Get all coreg modalities
         coregLog = loadjson(options.subj.coreg.log.method);
         modalities = fieldnames(coregLog.approval);
-        % Exclude postop modalities
-        modalities(endsWith(modalities, {'CT', '_MRI'})) = [];
+        % Exclude postop modalities and DWI-derived modalities (b0/fa)
+        modalities(endsWith(modalities, {'CT', '_MRI'}) | ...
+            ismember(lower(modalities), {'b0', 'fa'}) | ...
+            endsWith(lower(modalities), {'_b0', '_fa'})) = [];
         % Exclude current modalities
         currentModality = ea_getmodality(currvol);
         modalities(ismember(modalities, currentModality)) = [];
@@ -526,7 +556,7 @@ else % MR (including B0 and FA, see "other images" below)
 
         if strcmp(session, 'postop') && isfolder(options.subj.brainshiftDir)
             ea_cprintf('CmdWinWarnings', 'Postop MR coregistration has been rerun. Please also rerun brain shift correction!\n');
-        elseif strcmp(session, 'preop')
+        elseif strcmp(session, 'preop') && ~is_dmri_modality(currvol)
             ea_segmask_cleanup(options);
             ea_cprintf('CmdWinWarnings', 'Preop MR coregistration has been rerun. Please also rerun normalization!\n');
         end
@@ -604,6 +634,13 @@ if isfile(options.subj.coreg.log.method)
 end
 
 fprintf('FA checkreg figure refreshed for the updated B0->anchor transform.\n');
+
+
+function tf = is_dmri_modality(imagePath)
+% Returns true for DWI-derived modalities (b0, fa) which belong to Connectome
+% checkreg and do not participate in anatomical multispectral normalization.
+mod = lower(ea_getmodality(imagePath));
+tf = ismember(mod, {'b0', 'fa'}) || endsWith(mod, '_b0') || endsWith(mod, '_fa');
 
 
 function images = get_ordered_preop_coreg_images(options)
@@ -699,8 +736,9 @@ checkregImages = getappdata(handles.leadfigure, 'checkregImages');
 activevolume = getappdata(handles.leadfigure, 'activevolume');
 currvol = checkregImages{activevolume};
 
-% Get coregistered pre-op images (except for the anchor image)
+% Get coregistered anatomical pre-op images (exclude anchor and DWI-derived b0/fa)
 preopCoregImages = get_ordered_preop_coreg_images(options);
+preopCoregImages = preopCoregImages(~cellfun(@is_dmri_modality, preopCoregImages));
 
 if strcmp(currvol, options.subj.norm.anat.preop.(options.subj.AnchorModality))
     json = loadjson(options.subj.norm.log.method);
@@ -867,8 +905,9 @@ checkregImages = getappdata(handles.leadfigure,'checkregImages');
 activevolume = getappdata(handles.leadfigure,'activevolume');
 currvol = checkregImages{activevolume};
 
-% Get coregistered pre-op images (except for the anchor image)
+% Get coregistered anatomical pre-op images (exclude anchor and DWI-derived b0/fa)
 preopCoregImages = get_ordered_preop_coreg_images(options);
+preopCoregImages = preopCoregImages(~cellfun(@is_dmri_modality, preopCoregImages));
 
 if strcmp(currvol, options.subj.norm.anat.preop.(options.subj.AnchorModality))
     json = loadjson(options.subj.norm.log.method);

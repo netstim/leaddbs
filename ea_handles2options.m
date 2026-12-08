@@ -40,22 +40,24 @@ try
 end
 
 try % not working when calling from lead_anatomy
-    options.checkreg=get(handles.checkreg,'Value');
+    options.checkreganat = logical(get(handles.checkreg,'Value'));
 catch
-    options.checkreg=0;
+    options.checkreganat = false;
 end
 
-try % also open up checkreg in case of dMRI check registrations
-    if get(handles.checkregdmri,'Value')
-        options.checkreg=1;
-    end
+try % dMRI check registrations in Connectome tab
+    options.checkregdmri = logical(get(handles.checkregdmri,'Value'));
+catch
+    options.checkregdmri = false;
 end
 
-try % also open up checkreg in case of dMRI check registrations
-    if get(handles.checkregfmri,'Value')
-        options.checkreg=1;
-    end
+try % fMRI check registrations in Connectome tab
+    options.checkregfmri = logical(get(handles.checkregfmri,'Value'));
+catch
+    options.checkregfmri = false;
 end
+
+options.checkreg = double(options.checkreganat || options.checkregdmri || options.checkregfmri);
 
 options.normalize.refine=0;
 try
