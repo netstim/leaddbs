@@ -65,7 +65,7 @@ status = condaenv.system(strjoin(segcmd, ' '));
 if status ~= 0
     ea_delete(inputFolder);
     ea_delete(outputFolder);
-    ea_error('DBSegment failed!', showdlg=false, simpleStack=true);
+    ea_error(sprintf('DBSegment failed (exit code %d)!', status), showdlg=false, simpleStack=true);
 end
 
 % Sort results, clean up

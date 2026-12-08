@@ -31,7 +31,7 @@ function [itk_fwd_field, itk_inv_field] = ea_easyreg(target_image, source_image)
 
     status = condaenv.system(strjoin(easyreg_cmd, ' '));
     if status ~= 0
-        ea_error('Registration using EasyReg failed!', showdlg=false, simpleStack=true);
+        ea_error(sprintf('Registration using EasyReg failed (exit code %d)!', status), showdlg=false, simpleStack=true);
     end
 
     %

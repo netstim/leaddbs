@@ -41,5 +41,5 @@ end
 
 status = condaenv.system(strjoin(synthstrip_cmd, ' '));
 if status ~= 0
-    ea_error('SynthStrip failed!', showdlg=false, simpleStack=true);
+    ea_error(sprintf('SynthStrip failed (exit code %d)!', status), showdlg=false, simpleStack=true);
 end

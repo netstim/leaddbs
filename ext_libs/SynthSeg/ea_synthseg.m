@@ -27,5 +27,5 @@ synthseg_cmd = {'python', ea_path_helper(synthseg_exe), ...
 
 status = condaenv.system(strjoin(synthseg_cmd, ' '));
 if status ~= 0
-    ea_error('SynthSeg failed!', showdlg=false, simpleStack=true);
+    ea_error(sprintf('SynthSeg failed (exit code %d)!', status), showdlg=false, simpleStack=true);
 end

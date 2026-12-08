@@ -35,7 +35,7 @@ function [itk_fwd_field, itk_inv_field] = ea_synthmorph(target_image, source_ima
 
     status = condaenv.system(strjoin(synthmorph_cmd, ' '));
     if status ~= 0
-        ea_error('Registration using SynthMorph failed!', showdlg=false, simpleStack=true);
+        ea_error(sprintf('Registration using SynthMorph failed (exit code %d)!', status), showdlg=false, simpleStack=true);
     end
 
     %

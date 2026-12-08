@@ -144,12 +144,15 @@ classdef ea_conda_env
             end
 
             pathEnv = getenv('PATH');
+            prevUnbuf = getenv('PYTHONUNBUFFERED');
+            cleanupEnv = onCleanup(@() ea_conda_env.restore_env(pathEnv, prevUnbuf));
 
             if isunix
                 setenv('PATH', [fullfile(obj.path, 'bin') ':' getenv('PATH')]);
             else
                 setenv('PATH', [obj.path ';' fullfile(obj.path, 'Scripts') ';' getenv('PATH')]);
             end
+            setenv('PYTHONUNBUFFERED', '1');
 
             if nargout <= 1
                 varargout{1} = system(command);
@@ -157,9 +160,13 @@ classdef ea_conda_env
                 [varargout{1}, varargout{2}] = system(command);
                 varargout{2} = strip(varargout{2});
             end
+        end
+    end
 
-            % Restore env after running conda command
-            setenv('PATH', pathEnv)
+    methods (Access = private, Static)
+        function restore_env(pathEnv, prevUnbuf)
+            setenv('PATH', pathEnv);
+            setenv('PYTHONUNBUFFERED', prevUnbuf);
         end
     end
 end

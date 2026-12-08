@@ -48,5 +48,5 @@ synthsr_cmd = [synthsr_cmd, '--threads -1'];
 
 status = condaenv.system(strjoin(synthsr_cmd, ' '));
 if status ~= 0
-    ea_error('SynthSR failed!', showdlg=false, simpleStack=true);
+    ea_error(sprintf('SynthSR failed (exit code %d)!', status), showdlg=false, simpleStack=true);
 end
