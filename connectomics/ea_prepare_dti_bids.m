@@ -72,11 +72,14 @@ try
         end
 
         % Update options.prefs to point to BIDS paths in preprocessing/dwi
+        sesPrefix = ea_getdwiprefix(subjId, dwiBaseNameNorm);
         options.prefs.dti = fullfile('preprocessing', 'dwi', [dwiBaseNameNorm, '.nii']);
         options.prefs.bval = fullfile('preprocessing', 'dwi', [dwiBaseNameNorm, '.bval']);
         options.prefs.bvec = fullfile('preprocessing', 'dwi', [dwiBaseNameNorm, '.bvec']);
-        options.prefs.b0 = fullfile('preprocessing', 'dwi', ['sub-', subjId, '_ses-preop_b0.nii']);
-        options.prefs.fa = fullfile('preprocessing', 'dwi', ['sub-', subjId, '_ses-preop_fa.nii']);
+        options.prefs.b0 = fullfile('preprocessing', 'dwi', [sesPrefix, 'b0.nii']);
+        options.prefs.fa = fullfile('preprocessing', 'dwi', [sesPrefix, 'fa.nii']);
+        options.prefs.fa2anat = fullfile('coregistration', 'anat', [sesPrefix, 'space-anchorNative_fa.nii']);
+        options.prefs.trackingmask = fullfile('preprocessing', 'dwi', [sesPrefix, 'space-DWI_label-Brain_mask.nii']);
         
         disp(['DWI files prepared: ', targetDwi]);
     else

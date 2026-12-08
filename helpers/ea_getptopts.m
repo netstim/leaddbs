@@ -239,13 +239,15 @@ if contains(directory, ['derivatives', filesep, 'leaddbs'])
             % DWI already exists in preprocessing/dwi - set paths directly
             dwiPath = fullfile(dwiFiles(1).folder, dwiFiles(1).name);
             [~, dwiBaseName] = fileparts(dwiPath);
+            sesPrefix = ea_getdwiprefix(subjId, dwiBaseName);
 
             options.prefs.dti = strrep(dwiPath, [options.subj.subjDir, filesep], '');
             options.prefs.bval = fullfile('preprocessing', 'dwi', [dwiBaseName, '.bval']);
             options.prefs.bvec = fullfile('preprocessing', 'dwi', [dwiBaseName, '.bvec']);
-            options.prefs.b0 = fullfile('preprocessing', 'dwi', ['sub-', subjId, '_ses-preop_b0.nii']);
-            options.prefs.fa = fullfile('preprocessing', 'dwi', ['sub-', subjId, '_ses-preop_fa.nii']);
-            options.prefs.fa2anat = fullfile('coregistration', 'anat', ['sub-', subjId, '_ses-preop_space-anchorNative_fa.nii']);
+            options.prefs.b0 = fullfile('preprocessing', 'dwi', [sesPrefix, 'b0.nii']);
+            options.prefs.fa = fullfile('preprocessing', 'dwi', [sesPrefix, 'fa.nii']);
+            options.prefs.fa2anat = fullfile('coregistration', 'anat', [sesPrefix, 'space-anchorNative_fa.nii']);
+            options.prefs.trackingmask = fullfile('preprocessing', 'dwi', [sesPrefix, 'space-DWI_label-Brain_mask.nii']);
             options.prefs.FTR_unnormalized = fullfile('connectomics', 'dMRI', 'FTR.mat');
             
             options.prefs.FTR_normalized   = fullfile('connectomics', 'dMRI', 'FTR_normalized.mat');
@@ -260,6 +262,7 @@ if contains(directory, ['derivatives', filesep, 'leaddbs'])
             % Derived files (may not exist yet, but good to define expected locations)
             options.subj.preproc.dwi.b0 = fullfile(options.subj.subjDir, options.prefs.b0);
             options.subj.preproc.dwi.fa = fullfile(options.subj.subjDir, options.prefs.fa);
+            options.subj.preproc.dwi.mask = fullfile(options.subj.subjDir, options.prefs.trackingmask);
 
         elseif ~isempty(rawDwiFiles)
             if ~isfolder(derivDwiDir)
@@ -303,16 +306,25 @@ if contains(directory, ['derivatives', filesep, 'leaddbs'])
 
             % Set prefs to BIDS paths (relative to subject dir)
             if exist(targetDwi, 'file')
+                sesPrefix = ea_getdwiprefix(subjId, dwiBaseName);
                 options.prefs.dti = strrep(targetDwi, [options.subj.subjDir, filesep], '');
                 options.prefs.bval = strrep(targetBval, [options.subj.subjDir, filesep], '');
                 options.prefs.bvec = strrep(targetBvec, [options.subj.subjDir, filesep], '');
-                % b0 and fa will be generated in same directory
-                options.prefs.b0 = fullfile('preprocessing', 'dwi', ['sub-', subjId, '_ses-preop_b0.nii']);
-                options.prefs.fa = fullfile('preprocessing', 'dwi', ['sub-', subjId, '_ses-preop_fa.nii']);
-                options.prefs.fa2anat = fullfile('coregistration', 'anat', ['sub-', subjId, '_ses-preop_space-anchorNative_fa.nii']);
+                % b0, fa and tracking mask will be generated in same directory
+                options.prefs.b0 = fullfile('preprocessing', 'dwi', [sesPrefix, 'b0.nii']);
+                options.prefs.fa = fullfile('preprocessing', 'dwi', [sesPrefix, 'fa.nii']);
+                options.prefs.fa2anat = fullfile('coregistration', 'anat', [sesPrefix, 'space-anchorNative_fa.nii']);
+                options.prefs.trackingmask = fullfile('preprocessing', 'dwi', [sesPrefix, 'space-DWI_label-Brain_mask.nii']);
                 % Fiber tracking output (BIDS: stored in connectomics/dMRI/)
                 options.prefs.FTR_unnormalized = fullfile('connectomics', 'dMRI', 'FTR.mat');
                 options.prefs.FTR_normalized   = fullfile('connectomics', 'dMRI', 'FTR_normalized.mat');
+
+                options.subj.preproc.dwi.dwi = targetDwi;
+                options.subj.preproc.dwi.bval = targetBval;
+                options.subj.preproc.dwi.bvec = targetBvec;
+                options.subj.preproc.dwi.b0 = fullfile(options.subj.subjDir, options.prefs.b0);
+                options.subj.preproc.dwi.fa = fullfile(options.subj.subjDir, options.prefs.fa);
+                options.subj.preproc.dwi.mask = fullfile(options.subj.subjDir, options.prefs.trackingmask);
             end
         end
 
@@ -382,12 +394,14 @@ if contains(directory, ['derivatives', filesep, 'leaddbs'])
             coregTransformDir = fullfile(options.subj.coregDir, 'transformations');
             coregCheckregDir  = fullfile(options.subj.coregDir, 'checkreg');
 
+            [~, b0FileName] = fileparts(b0PreprocessedPath);
+            b0SesPrefix   = ea_getdwiprefix(subjId, b0FileName);
             b0CoregPath   = fullfile(coregAnatDir, ...
-                ['sub-', subjId, '_ses-preop_space-anchorNative_b0.nii']);
+                [b0SesPrefix, 'space-anchorNative_b0.nii']);
             fwdBase       = fullfile(coregTransformDir, ...
-                ['sub-', subjId, '_from-DWI_to-anchorNative_desc-']);
+                [b0SesPrefix, 'from-DWI_to-anchorNative_desc-']);
             invBase       = fullfile(coregTransformDir, ...
-                ['sub-', subjId, '_from-anchorNative_to-DWI_desc-']);
+                [b0SesPrefix, 'from-anchorNative_to-DWI_desc-']);
             [~, b0CoregName] = fileparts(b0CoregPath);
             b0CheckregFig = fullfile(coregCheckregDir, [b0CoregName, '.png']);
 

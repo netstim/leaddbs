@@ -21,9 +21,15 @@ if isfield(options, 'prefs') && isfield(options.prefs, 'fa2anat') && ...
         ~isempty(options.prefs.fa2anat) && ~strcmp(options.prefs.fa2anat, 'fa2anat.nii')
     faCoreg = makeAbsolute(options.prefs.fa2anat, subjDir);
 elseif isfield(options.subj, 'subjId')
-    % BIDS default (same name as written by ea_ensure_fa_and_fa2anat)
+    % BIDS default: inherit ses-<ses> from fa/b0 when present
+    refName = faNative;
+    if isempty(regexp(refName, '(?<=_ses-)[^_]+', 'match', 'once')) && ...
+            isfield(options, 'prefs') && isfield(options.prefs, 'b0')
+        refName = options.prefs.b0;
+    end
+    sesPrefix = ea_getdwiprefix(options.subj.subjId, refName);
     faCoreg = fullfile(subjDir, 'coregistration', 'anat', ...
-        ['sub-', options.subj.subjId, '_ses-preop_space-anchorNative_fa.nii']);
+        [sesPrefix, 'space-anchorNative_fa.nii']);
 end
 
 

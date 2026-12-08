@@ -37,10 +37,9 @@ isBIDS = contains(directory, 'derivatives') || contains(directory, 'leaddbs');
 if isBIDS
     coregAnatDir = fullfile(directory, 'coregistration', 'anat');
     ea_mkdir(coregAnatDir);
-    % BIDS-style name: sub-XXX_ses-preop_space-anchorNative_fa.nii
-    fa2anatName = ['sub-', options.subj.subjId, '_ses-preop_space-anchorNative_fa.nii'];
-    fa2anatPath = fullfile(coregAnatDir, fa2anatName);
-    fa2anatRel  = fullfile('coregistration', 'anat', fa2anatName);
+    [~, fa2anatPath] = ea_getfapaths(options);
+    [~, fa2anatBase, fa2anatExt] = fileparts(fa2anatPath);
+    fa2anatRel = fullfile('coregistration', 'anat', [fa2anatBase, fa2anatExt]);
 else
     fa2anatPath = fullfile(directory, options.prefs.fa2anat);
     fa2anatRel  = options.prefs.fa2anat;
@@ -204,6 +203,12 @@ end
 candidate = [options.subj.coreg.transform.b0.forwardBaseName, suffix];
 if isfile(candidate)
     hit = candidate;
+else
+    % Fallback for pre-session-tagged transform files
+    legacyCandidate = regexprep(candidate, '_ses-[^_]+(?=_from-)', '');
+    if ~strcmp(legacyCandidate, candidate) && isfile(legacyCandidate)
+        hit = legacyCandidate;
+    end
 end
 
 

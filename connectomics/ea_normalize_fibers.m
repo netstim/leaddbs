@@ -121,30 +121,73 @@ if strcmp(options.coregmr.method, 'ANTs') && options.coregb0.addSyN
         end
     end
 else
+    % Resolve method actually used for B0 from BIDS coregistration log first
+    b0Method = '';
+    if isfield(options, 'subj') && isfield(options.subj, 'coreg') && ...
+            isfield(options.subj.coreg, 'log') && isfile(options.subj.coreg.log.method)
+        try
+            coregJson = loadjson(options.subj.coreg.log.method);
+            if isfield(coregJson, 'method') && isfield(coregJson.method, 'b0')
+                b0Method = coregJson.method.b0;
+            end
+        catch
+        end
+    end
+    if isempty(b0Method)
+        b0Method = options.coregmr.method;
+    end
+
     % Extract just the method name without version/citation info
-    coregmethod = strrep(options.coregmr.method, 'Hybrid SPM & ', '');
+    coregmethod = strrep(b0Method, 'Hybrid SPM & ', '');
     % Remove everything after and including the first space or parenthesis
     coregmethod = regexp(coregmethod, '^[^\s\(]+', 'match', 'once');
     if isempty(coregmethod)
         coregmethod = 'spm'; % fallback
     end
     options.coregmr.method = coregmethod;
-    
+
     transform = {};
-    patternExact = [b0Name, '2', anatName, '_', lower(coregmethod), '*.mat'];
-    
-    for iDir = 1:length(searchDirs)
-        if ~exist(searchDirs{iDir}, 'dir')
-            continue;
-        end
-        files = dir(fullfile(searchDirs{iDir}, patternExact));
-        if ~isempty(files)
-            transform = {fullfile(searchDirs{iDir}, files(end).name)};
-            break;
+
+    % 1. Primary: standard BIDS transform in coregistration/transformations/
+    xfmSuffix = [lower(coregmethod), '.mat'];
+    if isfield(options, 'subj') && isfield(options.subj, 'coreg') && ...
+            isfield(options.subj.coreg, 'transform') && isfield(options.subj.coreg.transform, 'b0')
+        cand = [options.subj.coreg.transform.b0.forwardBaseName, xfmSuffix];
+        if isfile(cand)
+            transform = {cand};
+        else
+            legacyCand = regexprep(cand, '_ses-[^_]+(?=_from-)', '');
+            if ~strcmp(legacyCand, cand) && isfile(legacyCand)
+                transform = {legacyCand};
+            end
         end
     end
-    
-    % Fallback: forward mats starting with b0Name2anatName_ + method token
+    if isempty(transform)
+        xfmDir = fullfile(directory, 'coregistration', 'transformations');
+        if isfolder(xfmDir)
+            files = dir(fullfile(xfmDir, ['*_from-DWI_to-anchorNative_desc-', xfmSuffix]));
+            if ~isempty(files)
+                transform = {fullfile(files(end).folder, files(end).name)};
+            end
+        end
+    end
+
+    % 2. Fallback: legacy b02anat_*.mat naming
+    if isempty(transform)
+        patternExact = [b0Name, '2', anatName, '_', lower(coregmethod), '*.mat'];
+        for iDir = 1:length(searchDirs)
+            if ~exist(searchDirs{iDir}, 'dir')
+                continue;
+            end
+            files = dir(fullfile(searchDirs{iDir}, patternExact));
+            if ~isempty(files)
+                transform = {fullfile(searchDirs{iDir}, files(end).name)};
+                break;
+            end
+        end
+    end
+
+    % 3. Fallback: forward mats starting with b0Name2anatName_ + method token
     if isempty(transform)
         fwdPrefix = [b0Name, '2', anatName, '_'];
         for iDir = 1:length(searchDirs)
@@ -157,7 +200,7 @@ else
                 nm = files(iFile).name;
                 if startsWith(nm, fwdPrefix) && ~contains(nm, '_seg8') && ...
                         (contains(nm, ['_', lower(coregmethod)]) || contains(nm, 'Composite'))
-                    hits{end+1} = fullfile(searchDirs{iDir}, nm); %#ok<AGROW>
+                    hits{end+1} = fullfile(searchDirs{iDir}, nm);
                 end
             end
             if ~isempty(hits)
