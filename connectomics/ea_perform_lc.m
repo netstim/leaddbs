@@ -82,68 +82,16 @@ disp('*** Done.');
 if options.lc.func.compute_GM || options.lc.func.compute_CM
     disp('*** Performing functional parts of LEAD-Connectome...');
 
-    % BIDS FIX: Check and copy rs-fMRI from rawdata if needed
+    % Copy any missing rs-fMRI files from rawdata to preprocessing/func
     directory = [options.root, options.patientname, filesep];
+    options = ea_prepare_fmri_bids(options);
     preprocFuncDir = fullfile(directory, 'preprocessing', 'func');
-    
-    % Search for BOLD files (exclude preprocessed versions; do not create empty folder)
-    allBoldFiles = [];
-    if isfolder(preprocFuncDir)
-        allBoldFiles = dir(fullfile(preprocFuncDir, '*_bold.nii'));
-        allBoldFiles = allBoldFiles(~strncmp({allBoldFiles.name}, '._', 2));
-    end
-    
-    % Filter out preprocessed versions (mean*, r*, sr*, hdmean*)
-    boldFiles = [];
-    for i = 1:length(allBoldFiles)
-        fname = allBoldFiles(i).name;
-        if ~startsWith(fname, {'mean', 'r', 'sr', 'hdmean'})
-            boldFiles = [boldFiles; allBoldFiles(i)];
-        end
-    end
-    
-    % If not found, copy from rawdata
-    if isempty(boldFiles)
-        fprintf('No rs-fMRI found in preprocessing/func, checking rawdata...\n');
-        datasetRoot = regexp(directory, ['^.*(?=\', filesep, 'derivatives)'], 'match', 'once');
-        if isempty(datasetRoot)
-            datasetRoot = fileparts(fileparts(fileparts(strip(directory, 'right', filesep))));
-        end
-        rawDataDir = fullfile(datasetRoot, 'rawdata', options.patientname);
-        fprintf('Looking in: %s\n', rawDataDir);
-        
-        rawBoldFiles = dir(fullfile(rawDataDir, '**', '*_bold.nii.gz'));
-        rawBoldFiles = rawBoldFiles(~strncmp({rawBoldFiles.name}, '._', 2));
-        if isempty(rawBoldFiles)
-            rawBoldFiles = dir(fullfile(rawDataDir, '**', '*_bold.nii'));
-            rawBoldFiles = rawBoldFiles(~strncmp({rawBoldFiles.name}, '._', 2));
-        end
-        
-        if ~isempty(rawBoldFiles)
-            if ~isfolder(preprocFuncDir)
-                mkdir(preprocFuncDir);
-            end
 
-            srcBold = fullfile(rawBoldFiles(1).folder, rawBoldFiles(1).name);
-            [~, boldBaseName, boldExt] = fileparts(rawBoldFiles(1).name);
-            if strcmp(boldExt, '.gz')
-                [~, boldBaseName] = fileparts(boldBaseName);
-            end
-            targetBold = fullfile(preprocFuncDir, [boldBaseName, '.nii']);
-            
-            fprintf('Copying rs-fMRI from rawdata to preprocessing/func...\n');
-            if endsWith(srcBold, '.gz')
-                copyfile(srcBold, [targetBold, '.gz']);
-                gunzip([targetBold, '.gz']);
-                delete([targetBold, '.gz']);
-            else
-                copyfile(srcBold, targetBold);
-            end
-            fprintf('rs-fMRI copied successfully.\n');
-            
-            boldFiles = dir(fullfile(preprocFuncDir, '*_bold.nii'));
-            boldFiles = boldFiles(~strncmp({boldFiles.name}, '._', 2));
-        end
+    boldFiles = [];
+    if isfolder(preprocFuncDir)
+        boldFiles = dir(fullfile(preprocFuncDir, '*_bold.nii'));
+        boldFiles = boldFiles(~strncmp({boldFiles.name}, '._', 2));
+        boldFiles = boldFiles(~startsWith({boldFiles.name}, {'mean', 'r', 'sr', 'hdmean'}));
     end
     
     % get files with rs-fMRI data

@@ -306,8 +306,9 @@ if ~strcmp(options.patientname,'No Patient Selected') && ~isempty(options.patien
     if options.coregmr.do
         % Coregister pre-op MRIs to pre-op anchor image
 
-        % If doing coregistration and there is Dwi -> Create b0 and FA
+        % If doing coregistration and there is DWI -> prepare DWI, then create b0 and FA
         options = ea_getptopts(options.subj.subjDir, options);
+        options = ea_prepare_dti_bids(options);
         if isfile(fullfile(options.subj.subjDir,options.prefs.dti))
             % Ensure a b0 image exists at options.prefs.b0 before the
             % coregistration loop runs. B0->T1 coregistration itself is

@@ -41,9 +41,14 @@ end
 
 % Do coregistration
 ea_mkdir(fullfile(options.subj.coregDir, 'transformations'));
+anatCoregRerun = false;
 
 for i=1:length(moving)
-    ea_dumpmethod(options, 'coreg', ea_getmodality(moving{i}));
+    modName = ea_getmodality(moving{i});
+    if ~strcmpi(modName, 'b0')
+        anatCoregRerun = true;
+    end
+    ea_dumpmethod(options, 'coreg', modName);
 
     % B0: apply the very same transform to the FA (DWI space) by passing it
     % as 'otherfiles'. This works for every method, nonlinear included.
@@ -140,7 +145,7 @@ if options.prefs.diary
     diary off;
 end
 
-if options.overwriteapproved
+if options.overwriteapproved && anatCoregRerun
     ea_segmask_cleanup(options);
     ea_cprintf('CmdWinWarnings', 'Preop MR coregistration has been rerun. Please also rerun normalization!\n');
 end
