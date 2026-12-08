@@ -147,25 +147,32 @@ if contains(directory, ['derivatives', filesep, 'leaddbs'])
 
 
         % rs-fMRI: Copy from rawdata to preprocessing/func if not present
-        if ~isfolder(preprocFuncDir)
-            mkdir(preprocFuncDir);
-        end
-
-        % Search for BOLD in preprocessing/func first
-        boldFiles = dir(fullfile(preprocFuncDir, '*_bold.nii'));
-        if isempty(boldFiles)
-            boldFiles = dir(fullfile(preprocFuncDir, '*_bold.nii.gz'));
+        % Search for BOLD in preprocessing/func first (do not create empty folder)
+        boldFiles = [];
+        if isfolder(preprocFuncDir)
+            boldFiles = dir(fullfile(preprocFuncDir, '*_bold.nii'));
+            boldFiles = boldFiles(~strncmp({boldFiles.name}, '._', 2));
+            if isempty(boldFiles)
+                boldFiles = dir(fullfile(preprocFuncDir, '*_bold.nii.gz'));
+                boldFiles = boldFiles(~strncmp({boldFiles.name}, '._', 2));
+            end
         end
 
         % If not found, copy from rawdata
         if isempty(boldFiles)
             rawDataDir = fullfile(BIDSRoot, 'rawdata', ['sub-', options.subj.subjId]);
             rawBoldFiles = dir(fullfile(rawDataDir, '**', '*_bold.nii.gz'));
+            rawBoldFiles = rawBoldFiles(~strncmp({rawBoldFiles.name}, '._', 2));
             if isempty(rawBoldFiles)
                 rawBoldFiles = dir(fullfile(rawDataDir, '**', '*_bold.nii'));
+                rawBoldFiles = rawBoldFiles(~strncmp({rawBoldFiles.name}, '._', 2));
             end
 
             if ~isempty(rawBoldFiles)
+                if ~isfolder(preprocFuncDir)
+                    mkdir(preprocFuncDir);
+                end
+
                 % Copy first BOLD file
                 srcBold = fullfile(rawBoldFiles(1).folder, rawBoldFiles(1).name);
                 [~, boldBaseName, boldExt] = fileparts(rawBoldFiles(1).name);
@@ -188,6 +195,7 @@ if contains(directory, ['derivatives', filesep, 'leaddbs'])
                 end
 
                 boldFiles = dir(fullfile(preprocFuncDir, '*_bold.nii'));
+                boldFiles = boldFiles(~strncmp({boldFiles.name}, '._', 2));
             end
         end
 
@@ -205,13 +213,13 @@ if contains(directory, ['derivatives', filesep, 'leaddbs'])
 
         % DWI: Copy from rawdata to preprocessing/dwi with BIDS-compliant names if not present
         derivDwiDir = fullfile(options.subj.subjDir, 'preprocessing', 'dwi');
-        if ~isfolder(derivDwiDir)
-            mkdir(derivDwiDir);
-        end
 
         % First check if DWI already exists in preprocessing/dwi (exclude macOS metadata files)
-        dwiFiles = dir(fullfile(derivDwiDir, '*_dwi.nii'));
-        dwiFiles = dwiFiles(~strncmp({dwiFiles.name}, '._', 2));
+        dwiFiles = [];
+        if isfolder(derivDwiDir)
+            dwiFiles = dir(fullfile(derivDwiDir, '*_dwi.nii'));
+            dwiFiles = dwiFiles(~strncmp({dwiFiles.name}, '._', 2));
+        end
 
         if isempty(dwiFiles)
             % If not found, look in rawdata (search recursively)
@@ -254,6 +262,10 @@ if contains(directory, ['derivatives', filesep, 'leaddbs'])
             options.subj.preproc.dwi.fa = fullfile(options.subj.subjDir, options.prefs.fa);
 
         elseif ~isempty(rawDwiFiles)
+            if ~isfolder(derivDwiDir)
+                mkdir(derivDwiDir);
+            end
+
             % Use first DWI run found
             rawDwiPath = fullfile(rawDwiFiles(1).folder, rawDwiFiles(1).name);
             [~, dwiBaseName, dwiExt] = fileparts(rawDwiPath);

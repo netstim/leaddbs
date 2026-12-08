@@ -2,12 +2,7 @@ function options = ea_prepare_dti_bids(options)
 % Copy DWI files from BIDS rawdata to derivatives with BIDS-compliant names
 
 directory = [options.root, options.patientname, filesep];
-
-% Create preprocessing/dwi directory if needed
 derivDwiDir = fullfile(directory, 'preprocessing', 'dwi');
-if ~isfolder(derivDwiDir)
-    mkdir(derivDwiDir);
-end
 
 % Find rawdata directory
 try
@@ -24,12 +19,18 @@ try
     % Accept both BIDS standard '_dwi' and legacy '_DTI' suffixes
     rawDwiFiles = [dir(fullfile(rawDataDir, '**', '*_dwi.nii.gz')); ...
                    dir(fullfile(rawDataDir, '**', '*_DTI.nii.gz'))];
+    rawDwiFiles = rawDwiFiles(~strncmp({rawDwiFiles.name}, '._', 2));
     if isempty(rawDwiFiles)
         rawDwiFiles = [dir(fullfile(rawDataDir, '**', '*_dwi.nii')); ...
                        dir(fullfile(rawDataDir, '**', '*_DTI.nii'))];
+        rawDwiFiles = rawDwiFiles(~strncmp({rawDwiFiles.name}, '._', 2));
     end
 
     if ~isempty(rawDwiFiles)
+        if ~isfolder(derivDwiDir)
+            mkdir(derivDwiDir);
+        end
+
         % Use first DWI run found
         rawDwiPath = fullfile(rawDwiFiles(1).folder, rawDwiFiles(1).name);
         [~, dwiBaseName, dwiExt] = fileparts(rawDwiPath);

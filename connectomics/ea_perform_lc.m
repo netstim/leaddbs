@@ -86,13 +86,12 @@ if options.lc.func.compute_GM || options.lc.func.compute_CM
     directory = [options.root, options.patientname, filesep];
     preprocFuncDir = fullfile(directory, 'preprocessing', 'func');
     
-    % Ensure preprocessing/func exists
-    if ~exist(preprocFuncDir, 'dir')
-        mkdir(preprocFuncDir);
+    % Search for BOLD files (exclude preprocessed versions; do not create empty folder)
+    allBoldFiles = [];
+    if isfolder(preprocFuncDir)
+        allBoldFiles = dir(fullfile(preprocFuncDir, '*_bold.nii'));
+        allBoldFiles = allBoldFiles(~strncmp({allBoldFiles.name}, '._', 2));
     end
-    
-    % Search for BOLD files (exclude preprocessed versions)
-    allBoldFiles = dir(fullfile(preprocFuncDir, '*_bold.nii'));
     
     % Filter out preprocessed versions (mean*, r*, sr*, hdmean*)
     boldFiles = [];
@@ -106,21 +105,25 @@ if options.lc.func.compute_GM || options.lc.func.compute_CM
     % If not found, copy from rawdata
     if isempty(boldFiles)
         fprintf('No rs-fMRI found in preprocessing/func, checking rawdata...\n');
-        % Navigate from derivatives/leaddbs/sub-XXX to rawdata/sub-XXX
-        % directory = /path/to/derivatives/leaddbs/sub-XXX/
-        % We need: /path/to/rawdata/sub-XXX/
-        derivLeaddbsDir = fileparts(directory); % /path/to/derivatives/leaddbs
-        derivDir = fileparts(derivLeaddbsDir); % /path/to/derivatives
-        datasetRoot = fileparts(derivDir); % /path/to/
+        datasetRoot = regexp(directory, ['^.*(?=\', filesep, 'derivatives)'], 'match', 'once');
+        if isempty(datasetRoot)
+            datasetRoot = fileparts(fileparts(fileparts(strip(directory, 'right', filesep))));
+        end
         rawDataDir = fullfile(datasetRoot, 'rawdata', options.patientname);
         fprintf('Looking in: %s\n', rawDataDir);
         
         rawBoldFiles = dir(fullfile(rawDataDir, '**', '*_bold.nii.gz'));
+        rawBoldFiles = rawBoldFiles(~strncmp({rawBoldFiles.name}, '._', 2));
         if isempty(rawBoldFiles)
             rawBoldFiles = dir(fullfile(rawDataDir, '**', '*_bold.nii'));
+            rawBoldFiles = rawBoldFiles(~strncmp({rawBoldFiles.name}, '._', 2));
         end
         
         if ~isempty(rawBoldFiles)
+            if ~isfolder(preprocFuncDir)
+                mkdir(preprocFuncDir);
+            end
+
             srcBold = fullfile(rawBoldFiles(1).folder, rawBoldFiles(1).name);
             [~, boldBaseName, boldExt] = fileparts(rawBoldFiles(1).name);
             if strcmp(boldExt, '.gz')
@@ -139,6 +142,7 @@ if options.lc.func.compute_GM || options.lc.func.compute_CM
             fprintf('rs-fMRI copied successfully.\n');
             
             boldFiles = dir(fullfile(preprocFuncDir, '*_bold.nii'));
+            boldFiles = boldFiles(~strncmp({boldFiles.name}, '._', 2));
         end
     end
     
