@@ -100,7 +100,7 @@ classdef BIDSFetcher
                     subjDataOverview(i, 1) = true;
                 end
 
-                bidsRawFiles = ea_regexpdir(subjRawdataDir, 'ses-(pre|post)op.*\.nii\.gz$');
+                bidsRawFiles = ea_regexpdir(subjRawdataDir, 'ses-[^/\\]+.*\.nii\.gz$');
                 if ~isempty(bidsRawFiles)
                     subjDataOverview(i, 2) = true;
                 end
@@ -126,7 +126,7 @@ classdef BIDSFetcher
                 rawImages = ea_genrawimagesjson(obj.datasetDir, subjId);
             end
 
-            if isfield(rawImages, 'preop')
+            if isfield(rawImages, 'preop') && isfield(rawImages.preop, 'anat')
                 preopAnat = struct2cell(rawImages.preop.anat);
                 if ~startsWith(preopAnat{1}, ['sub-', subjId, '_'])
                     wrongSubjId = regexp(preopAnat{1}, '(?<=^sub-)[^\W_]+(?=_)', 'match', 'once');
@@ -198,7 +198,7 @@ classdef BIDSFetcher
             rawImages = obj.getRawImages(subjId);
 
             % Return if no post-op image available
-            if ~isfield(rawImages, 'postop')
+            if ~isfield(rawImages, 'postop') || ~isfield(rawImages.postop, 'anat')
                 preferMRCT = 3;
                 bothMRCTPresent = 0;
                 return;
@@ -366,7 +366,7 @@ classdef BIDSFetcher
             rawImages = obj.getRawImages(subjId);
 
             % Return in case not found
-            if ~isfield(rawImages, 'preop')
+            if ~isfield(rawImages, 'preop') || ~isfield(rawImages.preop, 'anat')
                 preopAnat = struct;
                 return;
             end
@@ -427,7 +427,7 @@ classdef BIDSFetcher
             rawImages = obj.getRawImages(subjId);
 
             % Return in case not found
-            if ~isfield(rawImages, 'postop')
+            if ~isfield(rawImages, 'postop') || ~isfield(rawImages.postop, 'anat')
                 postopAnat = struct;
                 return;
             end

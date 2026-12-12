@@ -63,8 +63,8 @@ end
 % No existing transform found -> run coregistration once
 fprintf('ea_ensure_b0_coreg: No B0->T1 transform found. Running coregistration now...\n');
 
-% Build BIDS-style output filename for the coregistered B0 in coregistration/anat
-outDir = fullfile(directory, 'coregistration', 'anat');
+% Build BIDS-style output filename for the coregistered B0 in coregistration/dwi
+outDir = fullfile(directory, 'coregistration', 'dwi');
 ea_mkdir(outDir);
 ofile  = fullfile(outDir, ['sub-', options.subj.subjId, '_ses-preop_space-anchorNative_b0.nii']);
 

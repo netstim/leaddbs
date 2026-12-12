@@ -73,11 +73,10 @@ else
     doFmri = false;
 end
 
-% Get coregistered pre-op images (except for the anchor image), split by anat vs dMRI
-preopCoregImages = get_ordered_preop_coreg_images(options);
-isDmri = cellfun(@is_dmri_modality, preopCoregImages);
-anatPreopCoregImages = preopCoregImages(~isDmri);
-dmriCoregImages = preopCoregImages(isDmri);
+% Get coregistered pre-op anatomical images (except anchor) and DWI images separately
+anatPreopStruct = rmfield(options.subj.coreg.anat.preop, options.subj.AnchorModality);
+anatPreopCoregImages = struct2cell(anatPreopStruct);
+dmriCoregImages = get_ordered_dwi_coreg_images(options);
 
 % Get coregistered post-op images
 if strcmp(options.subj.postopModality, 'CT')
@@ -234,23 +233,26 @@ else
             savejson('', json, options.subj.coreg.log.method);
         end
 
-        % Determine session from filename when possible; fall back to
-        % probing which checkreg sub-struct actually contains this modality
-        % (handles DWI-derived images whose path may not include 'ses-preop')
-        if contains(currvol, 'ses-preop')
-            session = 'preop';
-        elseif contains(currvol, 'ses-postop')
-            session = 'postop';
-        elseif isfield(options.subj.coreg.checkreg, 'preop') && ...
-               isfield(options.subj.coreg.checkreg.preop, modality)
-            session = 'preop';
-        elseif isfield(options.subj.coreg.checkreg, 'postop') && ...
-               isfield(options.subj.coreg.checkreg.postop, modality)
-            session = 'postop';
+        if is_dmri_modality(currvol)
+            checkregFig = find_dwi_checkreg_fig(options, currvol);
         else
-            session = 'preop'; % safe default
+            % Determine session from filename when possible; fall back to
+            % probing which checkreg sub-struct actually contains this modality
+            if contains(currvol, 'ses-preop')
+                session = 'preop';
+            elseif contains(currvol, 'ses-postop')
+                session = 'postop';
+            elseif isfield(options.subj.coreg.checkreg, 'preop') && ...
+                   isfield(options.subj.coreg.checkreg.preop, modality)
+                session = 'preop';
+            elseif isfield(options.subj.coreg.checkreg, 'postop') && ...
+                   isfield(options.subj.coreg.checkreg.postop, modality)
+                session = 'postop';
+            else
+                session = 'preop'; % safe default
+            end
+            checkregFig = options.subj.coreg.checkreg.(session).(modality);
         end
-        checkregFig = options.subj.coreg.checkreg.(session).(modality);
     end
 
     set(handles.normsettings, 'Visible', 'off');
@@ -479,86 +481,103 @@ else % MR (including B0 and FA, see "other images" below)
         % Override anchormodality
         options.subj.AnchorModality = handles.anchormod.String;
 
-        % FA is never coregistered on its own: it always gets the B0
-        % transform. Recomputing FA therefore means recomputing the B0
-        % (ea_coregpreopmr carries the FA along, refresh_fa_after_b0_coreg
-        % below updates its checkreg figure).
-        if is_fa_volume(currvol, options) && ...
-                isfield(options.subj.coreg.anat.preop, 'b0')
-            fprintf('\nFA follows the B0 coregistration: recomputing the B0 coregistration instead.\n');
-            currvol = options.subj.coreg.anat.preop.b0;
-        end
-
-        session = regexp(currvol, '(?<=_ses-)(preop|postop)', 'match', 'once');
-        modality = ea_getmodality(currvol);
-
-        % Fallback: infer session from which coreg struct has this modality
-        % (needed for DWI-derived images whose path may omit 'ses-preop').
-        if isempty(session)
-            if isfield(options.subj.coreg.anat, 'preop') && isfield(options.subj.coreg.anat.preop, modality)
-                session = 'preop';
-            elseif isfield(options.subj.coreg.anat, 'postop') && isfield(options.subj.coreg.anat.postop, modality)
-                session = 'postop';
-            else
-                session = 'preop'; % safe default
+        if is_dmri_modality(currvol)
+            sesKey = resolve_dwi_session_key(options, currvol);
+            if is_fa_volume(currvol, options) && ~isempty(sesKey) && ...
+                    isfield(options.subj.coreg, 'dwi') && isfield(options.subj.coreg.dwi, sesKey)
+                fprintf('\nFA follows the B0 coregistration: recomputing the B0 coregistration instead.\n');
+                currvol = options.subj.coreg.dwi.(sesKey).b0;
             end
-        end
 
-        if strcmp(session, 'preop')
-            % Override preop preproc and coreg fields and then run coregpreopmr
-            preopFields = fieldnames(options.subj.preproc.anat.preop);
-            preopFields = setdiff(preopFields, {options.subj.AnchorModality, modality});
-            for f = 1:length(preopFields)
-                options.subj.preproc.anat.preop = rmfield(options.subj.preproc.anat.preop, preopFields{f});
-                options.subj.coreg.anat.preop = rmfield(options.subj.coreg.anat.preop, preopFields{f});
-            end
-            ea_coregpreopmr(options);
-
-            % FA is derived in DWI space and brought into anchor space with
-            % the B0->anchor transform.  When that transform is recomputed,
-            % the existing FA-in-anchor image is stale and must be rebuilt.
-            if strcmpi(modality, 'b0') || endsWith(lower(modality), '_b0')
-                [options, faCoreg] = refresh_fa_after_b0_coreg(options);
-
-                % Make sure the (now unapproved) FA is offered for review
-                % right after the B0, even if it was approved (and thus
-                % left out of the list) when this window was opened.
-                if ~isempty(faCoreg) && isfile(faCoreg)
-                    checkregImages = getappdata(handles.leadfigure, 'checkregImages');
-                    if ~any(strcmp(checkregImages, faCoreg))
-                        b0Idx = find(strcmp(checkregImages, currvol), 1);
-                        if isempty(b0Idx)
-                            b0Idx = activevolume;
-                        end
-                        checkregImages = [checkregImages(1:b0Idx); {faCoreg}; checkregImages(b0Idx+1:end)];
-                        b0restanchor = getappdata(handles.leadfigure, 'b0restanchor');
-                        b0restanchor = [b0restanchor(1:b0Idx); {[]}; b0restanchor(b0Idx+1:end)];
-                        setappdata(handles.leadfigure, 'checkregImages', checkregImages);
-                        setappdata(handles.leadfigure, 'b0restanchor', b0restanchor);
+            dwiOpts = options;
+            if ~isempty(sesKey)
+                dwiOpts = ea_setdwisession(dwiOpts, sesKey);
+                % Keep only anchor in anat.preop and only the target session in dwi
+                anatFields = setdiff(fieldnames(dwiOpts.subj.preproc.anat.preop), {dwiOpts.subj.AnchorModality});
+                for f = 1:numel(anatFields)
+                    dwiOpts.subj.preproc.anat.preop = rmfield(dwiOpts.subj.preproc.anat.preop, anatFields{f});
+                    dwiOpts.subj.coreg.anat.preop = rmfield(dwiOpts.subj.coreg.anat.preop, anatFields{f});
+                end
+                otherSes = setdiff(fieldnames(dwiOpts.subj.preproc.dwi), {sesKey});
+                for f = 1:numel(otherSes)
+                    dwiOpts.subj.preproc.dwi = rmfield(dwiOpts.subj.preproc.dwi, otherSes{f});
+                    if isfield(dwiOpts.subj.coreg.dwi, otherSes{f})
+                        dwiOpts.subj.coreg.dwi = rmfield(dwiOpts.subj.coreg.dwi, otherSes{f});
                     end
                 end
             end
-        elseif strcmp(session, 'postop')
-            % Override postop preproc and coreg fields and then run coregpostopmr
-            postopFields = fieldnames(options.subj.preproc.anat.postop);
-            postopFields = setdiff(postopFields, modality);
-            for f = 1:length(postopFields)
-                options.subj.postopAnat = rmfield(options.subj.postopAnat, postopFields{f});
-                options.subj.preproc.anat.postop = rmfield(options.subj.preproc.anat.postop, postopFields{f});
-                options.subj.coreg.anat.postop = rmfield(options.subj.coreg.anat.postop, postopFields{f});
+            ea_coregpreopmr(dwiOpts);
+
+            [dwiOpts, faCoreg] = refresh_fa_after_b0_coreg(dwiOpts, sesKey);
+            if ~isempty(faCoreg) && isfile(faCoreg)
+                checkregImages = getappdata(handles.leadfigure, 'checkregImages');
+                if ~any(strcmp(checkregImages, faCoreg))
+                    b0Idx = find(strcmp(checkregImages, currvol), 1);
+                    if isempty(b0Idx)
+                        b0Idx = activevolume;
+                    end
+                    checkregImages = [checkregImages(1:b0Idx); {faCoreg}; checkregImages(b0Idx+1:end)];
+                    b0restanchor = getappdata(handles.leadfigure, 'b0restanchor');
+                    b0restanchor = [b0restanchor(1:b0Idx); {[]}; b0restanchor(b0Idx+1:end)];
+                    setappdata(handles.leadfigure, 'checkregImages', checkregImages);
+                    setappdata(handles.leadfigure, 'b0restanchor', b0restanchor);
+                end
             end
-            ea_coregpostopmr(options);
-        end
 
-        % Create checkreg fig
-        fprintf('\nRegenerating checkreg figure...\n\n');
-        ea_gencheckregpair(currvol, anchorImage, options.subj.coreg.checkreg.(session).(modality));
+            fprintf('\nRegenerating checkreg figure...\n\n');
+            ea_gencheckregpair(currvol, anchorImage, find_dwi_checkreg_fig(options, currvol));
+        else
+            session = regexp(currvol, '(?<=_ses-)(preop|postop)', 'match', 'once');
+            modality = ea_getmodality(currvol);
 
-        if strcmp(session, 'postop') && isfolder(options.subj.brainshiftDir)
-            ea_cprintf('CmdWinWarnings', 'Postop MR coregistration has been rerun. Please also rerun brain shift correction!\n');
-        elseif strcmp(session, 'preop') && ~is_dmri_modality(currvol)
-            ea_segmask_cleanup(options);
-            ea_cprintf('CmdWinWarnings', 'Preop MR coregistration has been rerun. Please also rerun normalization!\n');
+            if isempty(session)
+                if isfield(options.subj.coreg.anat, 'preop') && isfield(options.subj.coreg.anat.preop, modality)
+                    session = 'preop';
+                elseif isfield(options.subj.coreg.anat, 'postop') && isfield(options.subj.coreg.anat.postop, modality)
+                    session = 'postop';
+                else
+                    session = 'preop'; % safe default
+                end
+            end
+
+            if strcmp(session, 'preop')
+                % Override preop preproc and coreg fields and then run coregpreopmr
+                anatOpts = options;
+                if isfield(anatOpts.subj.preproc, 'dwi')
+                    anatOpts.subj.preproc.dwi = struct();
+                end
+                if isfield(anatOpts.subj.coreg, 'dwi')
+                    anatOpts.subj.coreg.dwi = struct();
+                end
+                preopFields = fieldnames(anatOpts.subj.preproc.anat.preop);
+                preopFields = setdiff(preopFields, {anatOpts.subj.AnchorModality, modality});
+                for f = 1:length(preopFields)
+                    anatOpts.subj.preproc.anat.preop = rmfield(anatOpts.subj.preproc.anat.preop, preopFields{f});
+                    anatOpts.subj.coreg.anat.preop = rmfield(anatOpts.subj.coreg.anat.preop, preopFields{f});
+                end
+                ea_coregpreopmr(anatOpts);
+            elseif strcmp(session, 'postop')
+                % Override postop preproc and coreg fields and then run coregpostopmr
+                postopFields = fieldnames(options.subj.preproc.anat.postop);
+                postopFields = setdiff(postopFields, modality);
+                for f = 1:length(postopFields)
+                    options.subj.postopAnat = rmfield(options.subj.postopAnat, postopFields{f});
+                    options.subj.preproc.anat.postop = rmfield(options.subj.preproc.anat.postop, postopFields{f});
+                    options.subj.coreg.anat.postop = rmfield(options.subj.coreg.anat.postop, postopFields{f});
+                end
+                ea_coregpostopmr(options);
+            end
+
+            % Create checkreg fig
+            fprintf('\nRegenerating checkreg figure...\n\n');
+            ea_gencheckregpair(currvol, anchorImage, options.subj.coreg.checkreg.(session).(modality));
+
+            if strcmp(session, 'postop') && isfolder(options.subj.brainshiftDir)
+                ea_cprintf('CmdWinWarnings', 'Postop MR coregistration has been rerun. Please also rerun brain shift correction!\n');
+            elseif strcmp(session, 'preop')
+                ea_segmask_cleanup(options);
+                ea_cprintf('CmdWinWarnings', 'Preop MR coregistration has been rerun. Please also rerun normalization!\n');
+            end
         end
     end
 end
@@ -571,31 +590,18 @@ set(handles.leadfigure, 'Name', title);
 
 
 function tf = is_fa_volume(currvol, options)
-% Returns true when the currently active checkreg volume is the FA map.
-% Handles both BIDS (coregistration/anat/*_fa.nii) and legacy (FA.nii) paths.
-tf = false;
-if isfield(options, 'prefs') && isfield(options.prefs, 'fa2anat') && ~isempty(options.prefs.fa2anat)
-    fa2anatAbs = fullfile(options.subj.subjDir, options.prefs.fa2anat);
-    if strcmp(currvol, fa2anatAbs) || strcmp(currvol, options.prefs.fa2anat)
-        tf = true; return;
-    end
-end
-% Legacy check: basename is 'FA'
-[~, name] = fileparts(currvol);
-if strcmpi(name, 'FA') || strcmpi(name, 'fa2anat')
-    tf = true;
+% Returns true when the currently active checkreg volume is a DWI FA map.
+mod = lower(ea_getmodality(currvol));
+tf = strcmp(mod, 'fa') || endsWith(mod, '_fa');
+if ~tf
+    [~, name] = fileparts(currvol);
+    tf = strcmpi(name, 'FA') || strcmpi(name, 'fa2anat');
 end
 
 
-function [options, fa2anatPath] = refresh_fa_after_b0_coreg(options)
+function [options, fa2anatPath] = refresh_fa_after_b0_coreg(options, sesKey)
 % After a B0 recompute: make sure the FA carries the new B0->anchor
 % transform, refresh its checkreg figure and mark it for review again.
-%
-% ea_coregpreopmr already coregisters the FA together with the B0 (same
-% call, same transform). ea_ensure_fa_and_fa2anat is only a fallback: it
-% keeps an FA that is up to date and rebuilds one that is older than the B0
-% (e.g. when the DWI-space FA did not exist yet during the B0 recompute).
-
 [~, fa2anatPath] = ea_getfapaths(options);
 if isempty(fa2anatPath)
     return;
@@ -609,21 +615,21 @@ if ~isfile(fa2anatPath)
     return;
 end
 
-b0Info = dir(options.subj.coreg.anat.preop.b0);
-faInfo = dir(fa2anatPath);
-if faInfo.datenum < b0Info.datenum - 2/86400
-    warning('B0 coregistration was updated, but the FA still has the OLD transform. Do not approve it; rerun the B0 coregistration.');
+if nargin >= 2 && ~isempty(sesKey) && isfield(options.subj.coreg, 'dwi') && ...
+        isfield(options.subj.coreg.dwi, sesKey) && isfile(options.subj.coreg.dwi.(sesKey).b0)
+    b0Info = dir(options.subj.coreg.dwi.(sesKey).b0);
+    faInfo = dir(fa2anatPath);
+    if faInfo.datenum < b0Info.datenum - 2/86400
+        warning('B0 coregistration was updated, but the FA still has the OLD transform. Do not approve it; rerun the B0 coregistration.');
+    end
 end
 
-% Refresh the visual QC generated from the old FA resampling as well.
 [~, fa2anatName] = fileparts(fa2anatPath);
 faCheckregPath = fullfile(options.subj.coregDir, 'checkreg', [fa2anatName, '.png']);
 ea_delete(faCheckregPath);
 anchorImage = options.subj.coreg.anat.preop.(options.subj.AnchorModality);
 ea_gencheckregpair(fa2anatPath, anchorImage, faCheckregPath);
 
-% A previously approved FA referred to the old transform. Mark the newly
-% generated result as unapproved so it is presented for review again.
 if isfile(options.subj.coreg.log.method)
     json = loadjson(options.subj.coreg.log.method);
     if isfield(json, 'approval') && isstruct(json.approval)
@@ -637,36 +643,64 @@ fprintf('FA checkreg figure refreshed for the updated B0->anchor transform.\n');
 
 
 function tf = is_dmri_modality(imagePath)
-% Returns true for DWI-derived modalities (b0, fa) which belong to Connectome
-% checkreg and do not participate in anatomical multispectral normalization.
+% Returns true for DWI-derived modalities (b0, fa, <ses>_b0, <ses>_fa).
 mod = lower(ea_getmodality(imagePath));
 tf = ismember(mod, {'b0', 'fa'}) || endsWith(mod, '_b0') || endsWith(mod, '_fa');
 
 
-function images = get_ordered_preop_coreg_images(options)
-% Return dependent DWI-derived images in QC order: B0, FA, then the rest.
-preop = options.subj.coreg.anat.preop;
-if isfield(preop, options.subj.AnchorModality)
-    preop = rmfield(preop, options.subj.AnchorModality);
+function images = get_ordered_dwi_coreg_images(options)
+% Collect all coregistered DWI images in session order: [b0; fa] per session.
+images = {};
+if ~isfield(options.subj, 'coreg') || ~isfield(options.subj.coreg, 'dwi') || ...
+        ~isstruct(options.subj.coreg.dwi)
+    return;
+end
+dwiSessions = fieldnames(options.subj.coreg.dwi);
+for s = 1:numel(dwiSessions)
+    ses = options.subj.coreg.dwi.(dwiSessions{s});
+    if isfield(ses, 'b0'), images{end+1, 1} = ses.b0; end
+    if isfield(ses, 'fa'), images{end+1, 1} = ses.fa; end
 end
 
-fields = fieldnames(preop);
-images = struct2cell(preop);
-priority = repmat(3, size(fields));
-for i = 1:numel(fields)
-    fieldName = lower(fields{i});
-    modality = lower(ea_getmodality(images{i}));
-    if strcmp(fieldName, 'b0') || strcmp(modality, 'b0') || ...
-            endsWith(fieldName, '_b0') || endsWith(modality, '_b0')
-        priority(i) = 1;
-    elseif strcmp(fieldName, 'fa') || strcmp(modality, 'fa') || ...
-            endsWith(fieldName, '_fa') || endsWith(modality, '_fa')
-        priority(i) = 2;
+
+function sesKey = resolve_dwi_session_key(options, currvol)
+sesKey = '';
+if isfield(options.subj, 'coreg') && isfield(options.subj.coreg, 'dwi') && ...
+        isstruct(options.subj.coreg.dwi)
+    dwiSessions = fieldnames(options.subj.coreg.dwi);
+    for s = 1:numel(dwiSessions)
+        ses = options.subj.coreg.dwi.(dwiSessions{s});
+        if (isfield(ses, 'b0') && strcmp(ses.b0, currvol)) || ...
+                (isfield(ses, 'fa') && strcmp(ses.fa, currvol))
+            sesKey = dwiSessions{s};
+            return;
+        end
     end
 end
+sesTok = regexp(currvol, '(?<=_ses-)[^_]+', 'match', 'once');
+if ~isempty(sesTok)
+    sesKey = matlab.lang.makeValidName(sesTok);
+elseif isfield(options.subj, 'coreg') && isfield(options.subj.coreg, 'dwi') && ...
+        isfield(options.subj.coreg.dwi, 'default')
+    sesKey = 'default';
+end
 
-[~, order] = sort(priority);
-images = images(order);
+
+function figPath = find_dwi_checkreg_fig(options, currvol)
+sesKey = resolve_dwi_session_key(options, currvol);
+kind = 'b0';
+if is_fa_volume(currvol, options)
+    kind = 'fa';
+end
+if ~isempty(sesKey) && isfield(options.subj.coreg, 'checkreg') && ...
+        isfield(options.subj.coreg.checkreg, 'dwi') && ...
+        isfield(options.subj.coreg.checkreg.dwi, sesKey) && ...
+        isfield(options.subj.coreg.checkreg.dwi.(sesKey), kind)
+    figPath = options.subj.coreg.checkreg.dwi.(sesKey).(kind);
+else
+    [~, nm] = fileparts(currvol);
+    figPath = fullfile(options.subj.coregDir, 'checkreg', [nm, '.png']);
+end
 
 
 function ea_cleandownstream(directory, thisrest)
@@ -736,9 +770,9 @@ checkregImages = getappdata(handles.leadfigure, 'checkregImages');
 activevolume = getappdata(handles.leadfigure, 'activevolume');
 currvol = checkregImages{activevolume};
 
-% Get coregistered anatomical pre-op images (exclude anchor and DWI-derived b0/fa)
-preopCoregImages = get_ordered_preop_coreg_images(options);
-preopCoregImages = preopCoregImages(~cellfun(@is_dmri_modality, preopCoregImages));
+% Get coregistered anatomical pre-op images (exclude anchor)
+preopCoregImages = struct2cell(options.subj.coreg.anat.preop);
+preopCoregImages = preopCoregImages(2:end);
 
 if strcmp(currvol, options.subj.norm.anat.preop.(options.subj.AnchorModality))
     json = loadjson(options.subj.norm.log.method);
@@ -905,9 +939,9 @@ checkregImages = getappdata(handles.leadfigure,'checkregImages');
 activevolume = getappdata(handles.leadfigure,'activevolume');
 currvol = checkregImages{activevolume};
 
-% Get coregistered anatomical pre-op images (exclude anchor and DWI-derived b0/fa)
-preopCoregImages = get_ordered_preop_coreg_images(options);
-preopCoregImages = preopCoregImages(~cellfun(@is_dmri_modality, preopCoregImages));
+% Get coregistered anatomical pre-op images (exclude anchor)
+preopCoregImages = struct2cell(options.subj.coreg.anat.preop);
+preopCoregImages = preopCoregImages(2:end);
 
 if strcmp(currvol, options.subj.norm.anat.preop.(options.subj.AnchorModality))
     json = loadjson(options.subj.norm.log.method);

@@ -93,8 +93,9 @@ maskPath = fullfile(directory, 'preprocessing', 'dwi', [sesPrefix, 'space-DWI_la
 function [hit, method] = find_anchor_to_dwi_transform(directory, options)
 hit = '';
 method = '';
+b0Mod = ea_getmodality(options.prefs.b0);
 
-% 1. Read method actually used for B0 from BIDS coregistration log
+% 1. Read method actually used for this session's B0 from BIDS coregistration log
 coregLogFile = '';
 if isfield(options, 'subj') && isfield(options.subj, 'coreg') && ...
         isfield(options.subj.coreg, 'log') && isfield(options.subj.coreg.log, 'method')
@@ -107,8 +108,12 @@ end
 if ~isempty(coregLogFile) && isfile(coregLogFile)
     try
         json = loadjson(coregLogFile);
-        if isfield(json, 'method') && isfield(json.method, 'b0')
-            method = json.method.b0;
+        if isfield(json, 'method')
+            if isfield(json.method, b0Mod)
+                method = json.method.(b0Mod);
+            elseif strcmpi(b0Mod, 'preop_b0') && isfield(json.method, 'b0')
+                method = json.method.b0;
+            end
         end
     catch
     end
@@ -121,17 +126,25 @@ suffix = method_to_suffix(method);
 
 % 2. Primary: standard BIDS transform in coregistration/transformations/
 if ~isempty(suffix) && isfield(options, 'subj') && isfield(options.subj, 'coreg') && ...
-        isfield(options.subj.coreg, 'transform') && isfield(options.subj.coreg.transform, 'b0')
-    candidate = [options.subj.coreg.transform.b0.inverseBaseName, suffix];
-    if isfile(candidate)
-        hit = candidate;
-        return;
+        isfield(options.subj.coreg, 'transform')
+    invBase = '';
+    if isfield(options.subj.coreg.transform, b0Mod)
+        invBase = options.subj.coreg.transform.(b0Mod).inverseBaseName;
+    elseif isfield(options.subj.coreg.transform, 'b0')
+        invBase = options.subj.coreg.transform.b0.inverseBaseName;
     end
-    % Fallback for pre-session-tagged BIDS transform
-    legacyCandidate = regexprep(candidate, '_ses-[^_]+(?=_from-)', '');
-    if ~strcmp(legacyCandidate, candidate) && isfile(legacyCandidate)
-        hit = legacyCandidate;
-        return;
+    if ~isempty(invBase)
+        candidate = [invBase, suffix];
+        if isfile(candidate)
+            hit = candidate;
+            return;
+        end
+        % Fallback for pre-session-tagged BIDS transform
+        legacyCandidate = regexprep(candidate, '_ses-[^_]+(?=_from-)', '');
+        if ~strcmp(legacyCandidate, candidate) && isfile(legacyCandidate)
+            hit = legacyCandidate;
+            return;
+        end
     end
 end
 

@@ -27,13 +27,22 @@ end
 
 usefa = options.prefs.machine.normsettings.ants_usefa;
 
-% Resolve coregistered FA path: prefer BIDS coregistration/anat, fall back to prefs
+% Resolve coregistered FA path: prefer BIDS coregistration/dwi (preop first), fall back to coregistration/anat or prefs
 fa2anatPath = '';
-coregAnatDir = fullfile(options.subj.subjDir, 'coregistration', 'anat');
-faCoregFiles = dir(fullfile(coregAnatDir, '*_fa.nii'));
+coregDwiDir = fullfile(options.subj.subjDir, 'coregistration', 'dwi');
+faCoregFiles = dir(fullfile(coregDwiDir, '*_fa.nii'));
+if isempty(faCoregFiles)
+    coregAnatDir = fullfile(options.subj.subjDir, 'coregistration', 'anat');
+    faCoregFiles = dir(fullfile(coregAnatDir, '*_fa.nii'));
+end
 faCoregFiles = faCoregFiles(~strncmp({faCoregFiles.name}, '._', 2));
 if ~isempty(faCoregFiles)
-    fa2anatPath = fullfile(faCoregFiles(1).folder, faCoregFiles(1).name);
+    preopIdx = find(contains({faCoregFiles.name}, 'ses-preop', 'IgnoreCase', true), 1);
+    if ~isempty(preopIdx)
+        fa2anatPath = fullfile(faCoregFiles(preopIdx).folder, faCoregFiles(preopIdx).name);
+    else
+        fa2anatPath = fullfile(faCoregFiles(1).folder, faCoregFiles(1).name);
+    end
 elseif isfield(options.prefs, 'fa2anat') && ~isempty(options.prefs.fa2anat)
     fa2anatPath = fullfile(options.subj.subjDir, options.prefs.fa2anat);
 end

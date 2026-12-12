@@ -20,63 +20,95 @@ end
 options = ea_lc_resolve_anat_anchor(options);
 
 %% structural parts
-disp('*** Performing structural parts of LEAD-Connectome...');
-
-% perform fibertracking
-if options.lc.struc.ft.do
-    ea_perform_ft_proxy(options);
-end
-
-% normalize fibers
-if options.lc.struc.ft.normalize % normalize fibertracts ? for now these should be denoted in Freiburg format.
-    % Refresh options with BIDS paths before normalization (in case they were updated during tracking)
+doStruc = options.lc.struc.ft.do || options.lc.struc.ft.normalize || options.lc.struc.compute_CM;
+overwrite = isfield(options, 'overwriteapproved') && options.overwriteapproved;
+dwiSessions = {};
+if doStruc || options.lc.struc.compute_GM
     if contains(directory, 'derivatives') || contains(directory, 'leaddbs')
-        try
-            options = ea_getptopts(directory, options);
-        catch
-            warning('Could not refresh BIDS paths before normalization');
-        end
+        options = ea_prepare_dti_bids(options);
+        options = ea_lc_resolve_anat_anchor(options);
     end
-    % LC-only: re-resolve anatomical anchor after getptopts refresh
-    options = ea_lc_resolve_anat_anchor(options);
-    ea_normalize_fibers(options);
+    if isfield(options, 'subj') && isfield(options.subj, 'preproc') && ...
+            isfield(options.subj.preproc, 'dwi') && isstruct(options.subj.preproc.dwi)
+        dwiSessions = fieldnames(options.subj.preproc.dwi);
+    end
 end
 
-% create structural CM
-if options.lc.struc.compute_CM
-    if ~exist([options.root,options.patientname,filesep,'connectomics'],'dir')
-        mkdir([options.root,options.patientname,filesep,'connectomics']);
+if doStruc
+    disp('*** Performing structural parts of LEAD-Connectome...');
+    if isempty(dwiSessions)
+        % Legacy / single-session fallback
+        dwiSessionsLoop = {''};
+    else
+        dwiSessionsLoop = dwiSessions;
     end
-    expfolder=[options.root,options.patientname,filesep,'connectomics',filesep,options.lc.general.parcellation,filesep];
-    if ~exist(expfolder,'dir')
-        mkdir(expfolder);
-    end
-    if ~exist([expfolder,'DTI_CM.mat'],'file') || ...
-       (isfield(options, 'overwriteapproved') && options.overwriteapproved)
-        if ~exist([options.root,options.patientname,filesep,options.prefs.FTR_unnormalized],'file') % fibertracking has not been performed.
-            warning('Fibertracking has not been done yet. Will do so before estimating structural connectivity matrix.');
-            ea_perform_ft_proxy(options);
-            
-            % BIDS FIX: Refresh options after fiber tracking to ensure FTR path is correct
-            if contains(directory, 'derivatives') || contains(directory, 'leaddbs')
-                try
-                    options = ea_getptopts(directory, options);
-                    fprintf('Refreshed options after fiber tracking. FTR path: %s\n', options.prefs.FTR_unnormalized);
-                catch
-                    warning('Could not refresh BIDS paths after fiber tracking');
-                end
+
+    for ds = 1:numel(dwiSessionsLoop)
+        sesKey = dwiSessionsLoop{ds};
+        if ~isempty(sesKey)
+            sesOpts = ea_setdwisession(options, sesKey);
+            sesPrefix = options.subj.preproc.dwi.(sesKey).prefix;
+            if numel(dwiSessionsLoop) > 1
+                fprintf('\n--- Processing DWI session: %s ---\n', sesKey);
             end
-            % LC-only: re-resolve anatomical anchor after getptopts refresh
-            options = ea_lc_resolve_anat_anchor(options);
+        else
+            sesOpts = options;
+            sesPrefix = '';
         end
-        DTI_CM=ea_createCM_dti(options);
-        cm=ea_export_CM_png(DTI_CM,'DTI Connectivity matrix',options,[0 mean(DTI_CM(:))+2*std(DTI_CM(:))]);
-        save([expfolder,'DTI_CM.mat'],'DTI_CM','-v7.3');
-        saveas(cm,[expfolder,'DTI_CM.png']);
-    end
-end
 
-disp('*** Done.');
+        ftrDwiPath  = fullfile(directory, sesOpts.prefs.FTR_unnormalized);
+        ftrNormPath = fullfile(directory, sesOpts.prefs.FTR_normalized);
+
+        % 1. Fiber tracking (skip completed session unless Overwrite)
+        if sesOpts.lc.struc.ft.do
+            if ~overwrite && isfile(ftrDwiPath)
+                fprintf('Fiber tracking already exists, skipping: %s\n', ftrDwiPath);
+            else
+                ea_perform_ft_proxy(sesOpts);
+            end
+        end
+
+        % 2. Normalize fibers (skip completed session unless Overwrite)
+        if sesOpts.lc.struc.ft.normalize
+            if ~overwrite && isfile(ftrNormPath)
+                fprintf('Normalized fibers already exist, skipping: %s\n', ftrNormPath);
+            else
+                ea_normalize_fibers(sesOpts);
+            end
+        end
+
+        % 3. Structural connectivity matrix
+        if sesOpts.lc.struc.compute_CM
+            if ~exist([options.root,options.patientname,filesep,'connectomics'],'dir')
+                mkdir([options.root,options.patientname,filesep,'connectomics']);
+            end
+            expfolder=[options.root,options.patientname,filesep,'connectomics',filesep,options.lc.general.parcellation,filesep];
+            if ~exist(expfolder,'dir')
+                mkdir(expfolder);
+            end
+            if ~isempty(sesPrefix)
+                cmBase = [sesPrefix, 'desc-dwi_CM'];
+            else
+                cmBase = 'DTI_CM';
+            end
+            cmMatPath = fullfile(expfolder, [cmBase, '.mat']);
+            cmPngPath = fullfile(expfolder, [cmBase, '.png']);
+            if ~isfile(cmMatPath) || overwrite
+                if ~isfile(ftrDwiPath)
+                    warning('Fibertracking has not been done yet. Will do so before estimating structural connectivity matrix.');
+                    ea_perform_ft_proxy(sesOpts);
+                end
+                DTI_CM=ea_createCM_dti(sesOpts);
+                cm=ea_export_CM_png(DTI_CM,'DWI Connectivity matrix',sesOpts,[0 mean(DTI_CM(:))+2*std(DTI_CM(:))]);
+                save(cmMatPath,'DTI_CM','-v7.3');
+                saveas(cm,cmPngPath);
+            else
+                fprintf('DWI connectivity matrix already exists, skipping: %s\n', cmMatPath);
+            end
+        end
+    end
+    disp('*** Done.');
+end
 
 %% functional parts
 if options.lc.func.compute_GM || options.lc.func.compute_CM
@@ -199,10 +231,20 @@ if options.lc.func.compute_GM || options.lc.struc.compute_GM % perform graph met
     end
 
     if options.lc.struc.compute_GM
-        modes{end+1}='DTI';
-        finas{end+1}='DTI';
-        threshs{end+1}=options.lc.graph.sthresh;
-        fs(end+1)=2;
+        if ~isempty(dwiSessions)
+            for ds = 1:numel(dwiSessions)
+                sesPrefix = options.subj.preproc.dwi.(dwiSessions{ds}).prefix;
+                modes{end+1}='DTI';
+                finas{end+1}=[sesPrefix, 'desc-dwi'];
+                threshs{end+1}=options.lc.graph.sthresh;
+                fs(end+1)=2;
+            end
+        else
+            modes{end+1}='DTI';
+            finas{end+1}='DTI';
+            threshs{end+1}=options.lc.graph.sthresh;
+            fs(end+1)=2;
+        end
     end
 
     % Ensure required CM files exist before graph metrics
@@ -214,9 +256,9 @@ if options.lc.func.compute_GM || options.lc.struc.compute_GM % perform graph met
         end
     end
     if options.lc.graph.struc_func_sim
-        dtiPath = [expfolder, 'DTI_CM.mat'];
-        if ~exist(dtiPath, 'file')
-            missing{end+1} = dtiPath;
+        dtiCmHits = [dir(fullfile(expfolder, '*_desc-dwi_CM.mat')); dir(fullfile(expfolder, 'DTI_CM.mat'))];
+        if isempty(dtiCmHits)
+            missing{end+1} = fullfile(expfolder, '*_desc-dwi_CM.mat');
         end
     end
     if ~isempty(missing)

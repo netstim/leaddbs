@@ -24,7 +24,11 @@ if isstruct(vatmodality)
 else
     switch vatmodality
         case 'Patient''s fiber tracts'
-            fibersfile=[directory,'connectomes',filesep,'dMRI',filesep,options.prefs.FTR_normalized];
+            if isfile(fullfile(directory, options.prefs.FTR_normalized))
+                fibersfile = fullfile(directory, options.prefs.FTR_normalized);
+            else
+                fibersfile = fullfile(directory, 'connectomes', 'dMRI', options.prefs.FTR_normalized);
+            end
         otherwise
             fibersfile=[ea_getconnectomebase('dmri'),vatmodality,filesep,'data.mat'];
     end

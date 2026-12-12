@@ -1,6 +1,8 @@
 function outputfolder = ea_getoutputfolder(sfile,con)
 prefs = ea_prefs;
-if strcmp(con, prefs.FTR_normalized) || strcmp(con, strrep(prefs.FTR_unnormalized, '.mat', '_anat.mat'))
+if strcmp(con, prefs.FTR_normalized) || ...
+        strcmp(con, strrep(prefs.FTR_unnormalized, '.mat', '_anat.mat')) || ...
+        startsWith(con, fullfile('connectomics', 'dMRI'))
     con = 'Patient''s fiber tracts';
 else
     con = strrep(con, '>', '_');

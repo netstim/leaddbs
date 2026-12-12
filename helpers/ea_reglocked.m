@@ -40,7 +40,14 @@ if isfile(logFile)
             try % Field might not exist.
                 locked = json.approval.(modality);
             catch
-                locked = 0;
+                % Backward compatibility: preop_b0/preop_fa -> legacy b0/fa
+                if strcmpi(modality, 'preop_b0') && isfield(json, 'approval') && isfield(json.approval, 'b0')
+                    locked = json.approval.b0;
+                elseif strcmpi(modality, 'preop_fa') && isfield(json, 'approval') && isfield(json.approval, 'fa')
+                    locked = json.approval.fa;
+                else
+                    locked = 0;
+                end
             end
         case {'norm', 'brainshift'}
             try % Field might not exist.

@@ -35,12 +35,18 @@ switch cmd
     case {'matrix', 'pmatrix'}
         for s=1:length(sfile)
             if strcmp(connBaseFolder, 'Patient''s fiber tracts')
-                if strcmp(connName, options.prefs.FTR_normalized) % patient specific fibertracts
-                    cfile=[options.uivatdirs{s},filesep,'connectomes',filesep,'dMRI',filesep,'wFTR.mat'];
+                if isfile(fullfile(options.uivatdirs{s}, connName))
+                    cfile = fullfile(options.uivatdirs{s}, connName);
+                elseif strcmp(connName, options.prefs.FTR_normalized)
+                    cfile = fullfile(options.uivatdirs{s}, 'connectomes', 'dMRI', 'wFTR.mat');
+                else
+                    cfile = '';
+                end
+                if ~isempty(cfile) && isfile(cfile)
                     [fibers,fidx]=ea_loadfibertracts(cfile);
                     redotree=1;
                 else % connectome type not supported
-                    ea_error(['Connectome file (',options.prefs.FTR_normalized,') vanished or not supported!']);
+                    ea_error(['Connectome file (',connName,') vanished or not supported!']);
                 end
             else
                 cfile=[connBaseFolder,'dMRI',filesep,connName];

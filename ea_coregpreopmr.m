@@ -6,17 +6,27 @@ done = 0;
 % Set anchor image
 anchor = options.subj.coreg.anat.preop.(options.subj.AnchorModality);
 
-% Set moving and output image
+% Set moving and output images: anatomical pre-op MRIs first, then DWI b0s
 preopImage = rmfield(options.subj.preproc.anat.preop, options.subj.AnchorModality);
 coregImage = rmfield(options.subj.coreg.anat.preop, options.subj.AnchorModality);
-
-% FA is never coregistered on its own here: it is carried along with the B0
-% (same ea_coregimages call, same transform), see below. Remove it from both
-% structs to keep cell array sizes equal and avoid re-registration.
-if isfield(preopImage, 'fa'), preopImage = rmfield(preopImage, 'fa'); end
-if isfield(coregImage, 'fa'), coregImage = rmfield(coregImage, 'fa'); end
 moving = struct2cell(preopImage);
 output = struct2cell(coregImage);
+isAnat = true(size(moving));
+
+if isfield(options.subj.preproc, 'dwi') && isstruct(options.subj.preproc.dwi) && ...
+        isfield(options.subj.coreg, 'dwi') && isstruct(options.subj.coreg.dwi)
+    dwiSessions = fieldnames(options.subj.preproc.dwi);
+    for s = 1:numel(dwiSessions)
+        sesKey = dwiSessions{s};
+        if isfield(options.subj.preproc.dwi.(sesKey), 'b0') && ...
+                isfield(options.subj.coreg.dwi, sesKey) && ...
+                isfield(options.subj.coreg.dwi.(sesKey), 'b0')
+            moving{end+1, 1} = options.subj.preproc.dwi.(sesKey).b0;
+            output{end+1, 1} = options.subj.coreg.dwi.(sesKey).b0;
+            isAnat(end+1, 1) = false;
+        end
+    end
+end
 
 % Check moving image existence
 moving_exists = cellfun(@(x) isfile(x), moving);
@@ -27,6 +37,7 @@ output_approved = cellfun(@(x) logical(ea_reglocked(options, x)), output);
 % Remove non-existing moving image and approved output image
 moving(~moving_exists | output_approved) = [];
 output(~moving_exists | output_approved) = [];
+isAnat(~moving_exists | output_approved) = [];
 
 % Return if no image remains
 if isempty(moving)
@@ -45,10 +56,11 @@ anatCoregRerun = false;
 
 for i=1:length(moving)
     modName = ea_getmodality(moving{i});
-    if ~strcmpi(modName, 'b0')
+    if isAnat(i)
         anatCoregRerun = true;
     end
     ea_dumpmethod(options, 'coreg', modName);
+    ea_mkdir(fileparts(output{i}));
 
     % B0: apply the very same transform to the FA (DWI space) by passing it
     % as 'otherfiles'. This works for every method, nonlinear included.
@@ -57,8 +69,8 @@ for i=1:length(moving)
     % run never leaves a DWI-space FA under the anchor-space name.
     otherfiles = {};
     faCoreg = '';
-    if strcmpi(ea_getmodality(moving{i}), 'b0')
-        [faNative, faCoreg] = ea_getfapaths(options);
+    if ~isAnat(i)
+        [faNative, faCoreg] = ea_getfapaths(options, moving{i});
         if isfile(faNative)
             [faDir, faName, faExt] = fileparts(faCoreg);
             ea_mkdir(faDir);
@@ -79,9 +91,9 @@ for i=1:length(moving)
     if ~isempty(otherfiles)
         movefile(otherfiles{1}, faCoreg, 'f');
         otherfiles = {faCoreg};
-        % Log FA like any coregistered modality: method.fa = method used
-        % for the B0, approval.fa = 0 (the new FA has to be reviewed).
-        ea_dumpmethod(options, 'coreg', 'fa');
+        % Log FA like any coregistered modality: method.<ses>_fa = method used
+        % for the B0, approval.<ses>_fa = 0 (the new FA has to be reviewed).
+        ea_dumpmethod(options, 'coreg', ea_getmodality(faCoreg));
         fprintf('FA coregistered with the B0->anchor transform: %s\n', faCoreg);
     end
     %% save Transforms

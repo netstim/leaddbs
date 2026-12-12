@@ -229,7 +229,13 @@ function ea_cvshowvoxresults(resultfig,directory,filesare,handles,pV,selectedpar
 
 mo_ds=get(handles.voxmodality,'String');
 mo_d=mo_ds{get(handles.voxmodality,'Value')};
-gV=spm_vol([directory,'connectomics',filesep,selectedparc,filesep,'graph',filesep,filesare{get(handles.voxmetric,'Value')},mo_d,'.nii']);
+graphDir = fullfile(directory, 'connectomics', selectedparc, 'graph');
+metricKey = filesare{get(handles.voxmetric,'Value')};
+gPath = fullfile(graphDir, [mo_d, '_', metricKey, '.nii']);
+if ~isfile(gPath)
+    gPath = fullfile(graphDir, [metricKey, mo_d, '.nii']);
+end
+gV = spm_vol(gPath);
 gX=spm_read_vols(gV);
 thresh=get(handles.voxthresh,'String');
 if strcmp(thresh,'auto')
@@ -258,7 +264,11 @@ else % use fiberset
     % fibers filename
     switch matmodality
         case 'Patient''s fiber tracts'
-            fibersfile=[directory,'connectomes',filesep,'dMRI',filesep,options.prefs.FTR_normalized];
+            if isfile(fullfile(directory, options.prefs.FTR_normalized))
+                fibersfile = fullfile(directory, options.prefs.FTR_normalized);
+            else
+                fibersfile = fullfile(directory, 'connectomes', 'dMRI', options.prefs.FTR_normalized);
+            end
         otherwise
             fibersfile=[ea_getconnectomebase('dmri'),matmodality,filesep,'data.mat'];
     end

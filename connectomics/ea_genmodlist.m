@@ -71,7 +71,19 @@ end
 if exist('directory','var') && ~isempty(directory)
     % check if pat-specific fibertracts are present:
     if checkdmri
-        if isfile(fullfile(directory, 'connectomes', 'dMRI', options.prefs.FTR_normalized))
+        hasPatFtr = isfile(fullfile(directory, options.prefs.FTR_normalized)) || ...
+            isfile(fullfile(directory, 'connectomes', 'dMRI', options.prefs.FTR_normalized));
+        if ~hasPatFtr && isfield(options, 'subj') && isfield(options.subj, 'connectomics') && ...
+                isfield(options.subj.connectomics, 'dwi') && isstruct(options.subj.connectomics.dwi)
+            dwiSess = fieldnames(options.subj.connectomics.dwi);
+            for ds = 1:numel(dwiSess)
+                if isfile(options.subj.connectomics.dwi.(dwiSess{ds}).ftrNorm)
+                    hasPatFtr = true;
+                    break;
+                end
+            end
+        end
+        if hasPatFtr
             modlist{cnt}='Patient''s fiber tracts';
             type(cnt)=1;
             cnt=cnt+1;

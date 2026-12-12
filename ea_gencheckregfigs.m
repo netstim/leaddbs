@@ -26,14 +26,15 @@ if ismember('coreg', type)
         postop = struct;
     end
 
-    if isempty(fieldnames(preop)) && isempty(fieldnames(postop))
+    hasDwiCoreg = isfield(options.subj.coreg, 'dwi') && isstruct(options.subj.coreg.dwi) && ...
+        ~isempty(fieldnames(options.subj.coreg.dwi));
+
+    if isempty(fieldnames(preop)) && isempty(fieldnames(postop)) && ~hasDwiCoreg
         ea_cprintf('CmdWinWarnings', 'No coregistration performed, checkcoreg shipped!\n');
         return;
     end
 
-    % Pair each coregistered image with its checkreg figure by modality
-    % name (not by position, which breaks as soon as one struct has an
-    % entry, e.g. b0 or fa, that the other one lacks).
+    % Pair each coregistered image with its checkreg figure by modality name
     sessions = {'preop', preop; 'postop', postop};
     for s = 1:size(sessions, 1)
         session = sessions{s, 1};
@@ -51,6 +52,25 @@ if ismember('coreg', type)
             end
             if isfile(coregImage)
                 ea_gencheckregpair(coregImage, anchorImage, figures.(modalities{m}));
+            end
+        end
+    end
+
+    % Generate checkreg figures for all DWI sessions (b0 and fa)
+    if hasDwiCoreg && isfield(options.subj.coreg.checkreg, 'dwi')
+        dwiSessions = fieldnames(options.subj.coreg.dwi);
+        for s = 1:numel(dwiSessions)
+            sesKey = dwiSessions{s};
+            if ~isfield(options.subj.coreg.checkreg.dwi, sesKey)
+                continue;
+            end
+            dwiImgs = options.subj.coreg.dwi.(sesKey);
+            dwiFigs = options.subj.coreg.checkreg.dwi.(sesKey);
+            for fld = {'b0', 'fa'}
+                key = fld{1};
+                if isfield(dwiImgs, key) && isfield(dwiFigs, key) && isfile(dwiImgs.(key))
+                    ea_gencheckregpair(dwiImgs.(key), anchorImage, dwiFigs.(key));
+                end
             end
         end
     end

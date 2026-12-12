@@ -18,10 +18,10 @@ for s=1:length(sfile)
     end
 
     if strcmp(connBaseFolder, 'Patient''s fiber tracts')
-        if useNativeSeed
-            cfile=[options.uivatdirs{s},filesep,connName];
+        if useNativeSeed || isfile(fullfile(options.uivatdirs{s}, connName))
+            cfile = fullfile(options.uivatdirs{s}, connName);
         else
-            cfile=[options.uivatdirs{s},filesep,'connectomes',filesep,'dMRI',filesep,connName];
+            cfile = fullfile(options.uivatdirs{s}, 'connectomes', 'dMRI', connName);
         end
 
         if exist(cfile, 'file')

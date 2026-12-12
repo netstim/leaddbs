@@ -73,34 +73,9 @@ try
         end
     end
 
-    % Populate options.prefs from existing preprocessing/dwi file
-    if isempty(firstDwiBaseNorm) && isfolder(derivDwiDir)
-        dwiFiles = dir(fullfile(derivDwiDir, '*_dwi.nii'));
-        dwiFiles = dwiFiles(~strncmp({dwiFiles.name}, '._', 2));
-        if ~isempty(dwiFiles)
-            [~, firstDwiBaseNorm] = fileparts(dwiFiles(1).name);
-        end
-    end
-
-    if ~isempty(firstDwiBaseNorm)
-        sesPrefix = ea_getdwiprefix(subjId, firstDwiBaseNorm);
-        options.prefs.dti = fullfile('preprocessing', 'dwi', [firstDwiBaseNorm, '.nii']);
-        options.prefs.bval = fullfile('preprocessing', 'dwi', [firstDwiBaseNorm, '.bval']);
-        options.prefs.bvec = fullfile('preprocessing', 'dwi', [firstDwiBaseNorm, '.bvec']);
-        options.prefs.b0 = fullfile('preprocessing', 'dwi', [sesPrefix, 'b0.nii']);
-        options.prefs.fa = fullfile('preprocessing', 'dwi', [sesPrefix, 'fa.nii']);
-        options.prefs.fa2anat = fullfile('coregistration', 'anat', [sesPrefix, 'space-anchorNative_fa.nii']);
-        options.prefs.trackingmask = fullfile('preprocessing', 'dwi', [sesPrefix, 'space-DWI_label-Brain_mask.nii']);
-        options.prefs.FTR_unnormalized = fullfile('connectomics', 'dMRI', 'FTR.mat');
-        options.prefs.FTR_normalized = fullfile('connectomics', 'dMRI', 'FTR_normalized.mat');
-
-        options.subj.preproc.dwi.dir = derivDwiDir;
-        options.subj.preproc.dwi.dwi = fullfile(directory, options.prefs.dti);
-        options.subj.preproc.dwi.bval = fullfile(directory, options.prefs.bval);
-        options.subj.preproc.dwi.bvec = fullfile(directory, options.prefs.bvec);
-        options.subj.preproc.dwi.b0 = fullfile(directory, options.prefs.b0);
-        options.subj.preproc.dwi.fa = fullfile(directory, options.prefs.fa);
-        options.subj.preproc.dwi.mask = fullfile(directory, options.prefs.trackingmask);
+    % Refresh DWI structs & prefs via ea_getptopts if in BIDS dataset
+    if isfield(options, 'subj') && isfield(options.subj, 'subjDir') && isfolder(options.subj.subjDir)
+        options = ea_getptopts(options.subj.subjDir, options);
     end
 catch ME
     warning('Failed to prepare DWI files: %s', ME.message);

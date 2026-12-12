@@ -24,12 +24,26 @@ for i=1:length(BIDSFilePath)
         elseif hasAcq
             modality{i} = parsedStruct.acq;
         end
+
+        % For DWI-derived b0/fa, qualify with session key so multi-session
+        % subjects have distinct struct fields and coregmethod.json keys
+        % (e.g. 'preop_b0', 'postop6m_b0').
+        if ismember(lower(modality{i}), {'b0', 'fa'}) && ...
+                isfield(parsedStruct, 'ses') && ~isempty(parsedStruct.ses)
+            modality{i} = matlab.lang.makeValidName([parsedStruct.ses, '_', lower(modality{i})]);
+        end
     catch
         % Fallback for filenames that don't strictly conform to BIDS:
         % strip all key-value entities (e.g. 'sub-XX_', 'ses-preop_',
         % 'desc-preproc_') and use whatever remains as the modality token.
         [~, fname] = fileparts(BIDSFilePath{i});
         modality{i} = regexprep(fname, '[a-zA-Z]+-[^\W_]+_', '');
+        if ismember(lower(modality{i}), {'b0', 'fa'})
+            sesTok = regexp(fname, '(?<=_ses-)[^_]+', 'match', 'once');
+            if ~isempty(sesTok)
+                modality{i} = matlab.lang.makeValidName([sesTok, '_', lower(modality{i})]);
+            end
+        end
     end
 end
 
