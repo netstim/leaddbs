@@ -8,14 +8,13 @@ function [DTI_CM, DTI_LEN] = ea_createCM_dti(options)
 % This increases the Chance, dass Seeds/Terminals in (grauer) GM mit
 % Atlas-Labels fallen, insbesondere bei fokalen DWI-FOVs.
 useendpointsonly = 1;
-ea_warp_parcellation(options.prefs.b0, options);
+parcFile = ea_warp_parcellation(options.prefs.b0, options);
 
 minlen   = options.prefs.lc.struc.minlen;
 directory = [options.root, options.patientname, filesep];
 
 %% get node definition of current parcellation scheme
-Vatl = ea_load_nii([directory, 'templates', filesep, 'labeling', filesep, ...
-                    'b0w', options.lc.general.parcellation, '.nii,1']);
+Vatl = ea_load_nii([parcFile, ',1']);
 
 %% get fiber definition
 disp('Loading FTR-File.');

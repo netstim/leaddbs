@@ -6,17 +6,11 @@ directory=[options.root,options.patientname,filesep];
 
 % BIDS FIX: Add prefix to filename only
 rest_r = ea_prependFilename(options.prefs.rest, 'r');
-ea_warp_parcellation(rest_r, options);
+parcFile = ea_warp_parcellation(rest_r, options);
 vizz=0;
 
 %% create voxelmask
-[~,rrf]=fileparts(options.prefs.rest);
-
-% BIDS FIX: For fMRI parcellations, use short name 'rest' instead of full BIDS name
-% This matches the naming in ea_warp_parcellation
-parcBaseName = 'rest';  % Always use 'rest' for fMRI-based parcellations
-
-Vatl=spm_vol([directory,'templates',filesep,'labeling',filesep,parcBaseName,'w',options.lc.general.parcellation,'.nii']);
+Vatl = spm_vol(parcFile);
 Xatl=spm_read_vols(Vatl);
 Xatl(isnan(Xatl))=0;
 nonzeros=find(Xatl(:));

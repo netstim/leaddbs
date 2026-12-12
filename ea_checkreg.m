@@ -714,8 +714,10 @@ parcdirs=dir([directory,'connectomics',filesep]);
 
 % cleanup /connectomics results (these need to be recalculated):
 for pd=1:length(parcdirs)
-    if ~strcmp(parcdirs(pd).name(1),'.')
-        ea_delete([directory,'connectomics',filesep,parcdirs(pd).name,filesep,thisrest(2:end),'*.*']);
+    if ~strcmp(parcdirs(pd).name(1),'.') && parcdirs(pd).isdir && ~ismember(parcdirs(pd).name, {'dMRI', 'log'})
+        parcSubDir = fullfile(directory, 'connectomics', parcdirs(pd).name);
+        ea_delete(fullfile(parcSubDir, [thisrest(2:end), '*.*']));
+        ea_delete(fullfile(parcSubDir, '*_space-DWI_dseg.*'));
     end
 end
 
