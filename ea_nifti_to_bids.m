@@ -301,6 +301,16 @@ uiapp.previewtree_postop_dwi.Children.delete;     % delete children
 uiapp.previewtree_preop_func.Children.delete;     % delete children
 uiapp.previewtree_postop_func.Children.delete;    % delete children
 
+% Remove any dynamically added custom session nodes before rebuilding preview tree
+if ~isempty(uiapp.previewtree_subj.Children)
+    for cIdx = numel(uiapp.previewtree_subj.Children):-1:1
+        cNode = uiapp.previewtree_subj.Children(cIdx);
+        if ischar(cNode.Tag) && startsWith(cNode.Tag, 'custom_ses_')
+            delete(cNode);
+        end
+    end
+end
+
 % go through all of the items and automatically set columns based on others
 for i = 1:height(uiapp.niiFileTable.Data)
     modality = char(uiapp.niiFileTable.Data.Modality(i));
@@ -425,13 +435,13 @@ for i = find(uiapp.niiFileTable.Data.Include)'
     if ~ismember('-', {session, type, modality})  % check whether everything has been properly defined befor updating uitree
 
         fname = generate_bids_filename(subjID, session, run, task, acq, modality, []);
-        ui_field = ['previewtree_' session '_' type];
+        targetNode = get_or_create_preview_node(uiapp, session, type);
 
         % now check if there are duplicate filenames in the tree
-        if ~isempty(uiapp.(ui_field).Children) && any(ismember(fname, {uiapp.(ui_field).Children.Text}))
+        if ~isempty(targetNode.Children) && any(ismember(fname, {targetNode.Children.Text}))
 
             % if duplicate file names have been found, also update the already present filename
-            row_idx_duplicate_previewtree = find(cellfun(@(c) ischar(c) && strcmp(c, fname), {uiapp.(ui_field).Children.Text}));    % find the row of the other duplicate in the previewtree
+            row_idx_duplicate_previewtree = find(cellfun(@(c) ischar(c) && strcmp(c, fname), {targetNode.Children.Text}));    % find the row of the other duplicate in the previewtree
             row_idx_duplicate_filetable = find_dupl_file(uiapp.niiFileTable, i, session, type, run, task, modality);
 
             % for bold and dwi data, try to sort out duplicates automatically with direction tag
@@ -443,22 +453,22 @@ for i = find(uiapp.niiFileTable.Data.Include)'
 
                 if ~strcmp(ped_current_row, '') && ~strcmp(ped_dupl_row, '') && ~strcmp(ped_current_row, ped_dupl_row)   % if encoding directions have been found
                     fname = generate_bids_filename(subjID, session, run, task, acq, modality, ped_current_row);
-                    uiapp.(ui_field).Children(row_idx_duplicate_previewtree).Text = generate_bids_filename(subjID, session, run, task, acq, modality, ped_dupl_row);
+                    targetNode.Children(row_idx_duplicate_previewtree).Text = generate_bids_filename(subjID, session, run, task, acq, modality, ped_dupl_row);
                     uiapp.niiFileTable.UserData.fnames(row_idx_duplicate_filetable) = generate_bids_filename(subjID, session, run, task, acq, modality, ped_dupl_row);
                 else
                     fname = ['>> ', fname, ' <<'];  % change filename to indicate duplicate
-                    uiapp.(ui_field).Children(row_idx_duplicate_previewtree).Text = fname;  % set the other duplicate to this filename as well
+                    targetNode.Children(row_idx_duplicate_previewtree).Text = fname;  % set the other duplicate to this filename as well
                     uiapp.niiFileTable.UserData.fnames(row_idx_duplicate_filetable) = fname;
                 end
                 % for others, just set the filename with >><< to warn the user
             else
                 fname = ['>> ', fname, ' <<'];  % change filename to indicate duplicate
-                uiapp.(ui_field).Children(row_idx_duplicate_previewtree).Text = fname;  % set the other duplicate to this filename as well
+                targetNode.Children(row_idx_duplicate_previewtree).Text = fname;  % set the other duplicate to this filename as well
             end
         end
 
         uiapp.niiFileTable.UserData.fnames(i) = fname;
-        uitreenode(uiapp.(ui_field), 'Text', fname);    % set the filename of the current row
+        uitreenode(targetNode, 'Text', fname);    % set the filename of the current row
     end
 
 end
@@ -595,14 +605,12 @@ end
 
 % if multiple files for same session/modality/type are detected
 duplicates_found = 0;
-N_sessions = length(table_options.Session);
-N_types = length(table_options.Type);
-
-for s = 1:N_sessions
-    for t = 1:N_types
-        uifield = ['previewtree_', table_options.Session{s}, '_', table_options.Type{t}];
-        if ~isa(uiapp.(uifield).Children, 'matlab.graphics.GraphicsPlaceholder')
-            if contains([uiapp.(uifield).Children.Text], '>>')
+sesNodes = uiapp.previewtree_subj.Children;
+for s = 1:numel(sesNodes)
+    typeNodes = sesNodes(s).Children;
+    for t = 1:numel(typeNodes)
+        if ~isempty(typeNodes(t).Children) && ~isa(typeNodes(t).Children, 'matlab.graphics.GraphicsPlaceholder')
+            if any(contains({typeNodes(t).Children.Text}, '>>'))
                 duplicates_found = 1;
             end
         end
@@ -676,7 +684,7 @@ if ~(nopostop_set == 1) && postop_mri_found == 1
     end
 end
 
-sortedFiles = cell2struct(cell(1,N_sessions), table_options.Session, N_sessions);
+sortedFiles = struct();
 
 for i = find(uiapp.niiFileTable.Data.Include)'
 
@@ -709,10 +717,14 @@ for i = find(uiapp.niiFileTable.Data.Include)'
     end
 
     % add file to sortedFiles
-    if ~isfield(sortedFiles.(session), type) || ~isfield(sortedFiles.(session).(type), acq_mod) % if no other filename exists for this combination
-        sortedFiles.(session).(type).(acq_mod) = {fname}; % set output struct
+    sesField = matlab.lang.makeValidName(session);
+    if ~isfield(sortedFiles, sesField)
+        sortedFiles.(sesField) = struct();
+    end
+    if ~isfield(sortedFiles.(sesField), type) || ~isfield(sortedFiles.(sesField).(type), acq_mod) % if no other filename exists for this combination
+        sortedFiles.(sesField).(type).(acq_mod) = {fname}; % set output struct
     else % otherwise, append
-        sortedFiles.(session).(type).(acq_mod){end+1} = fname;
+        sortedFiles.(sesField).(type).(acq_mod){end+1} = fname;
     end
 
 end
@@ -724,11 +736,11 @@ catch ME
     ea_cprintf('CmdWinWarnings', 'Could not generate raw images JSON (non-critical):\n%s\n', ME.message);
 end
 
-% Mirror legacy migration behaviour: if a DWI was imported, populate
+% Mirror legacy migration behaviour: if any DWI was imported, populate
 % derivatives/leaddbs/<sub>/preprocessing/dwi/ from rawdata so the BIDS
 % sidecars (.bval/.bvec) are co-located with the DWI in both stages.
-rawDwiDir = fullfile(dataset_folder, 'rawdata', subjID, 'ses-preop', 'dwi');
-if isfolder(rawDwiDir) && ~isempty(dir(fullfile(rawDwiDir, '*_dwi.nii*')))
+rawSubjDir = fullfile(dataset_folder, 'rawdata', subjID);
+if isfolder(rawSubjDir) && ~isempty(dir(fullfile(rawSubjDir, '**', '*_dwi.nii*')))
     dtiOptions.root = [fullfile(dataset_folder, 'derivatives', 'leaddbs'), filesep];
     dtiOptions.patientname = subjID;
     dtiOptions.prefs = struct();
@@ -1414,4 +1426,41 @@ for i = 1:height(niitable.Data)
         dupl_row = i;
     end
 end
+end
+
+
+function node = get_or_create_preview_node(uiapp, session, type)
+ui_field = ['previewtree_', session, '_', type];
+if isprop(uiapp, ui_field)
+    node = uiapp.(ui_field);
+    return;
+end
+
+sesTag = ['custom_ses_', session];
+sesNode = [];
+if ~isempty(uiapp.previewtree_subj.Children)
+    for k = 1:numel(uiapp.previewtree_subj.Children)
+        if strcmp(uiapp.previewtree_subj.Children(k).Tag, sesTag)
+            sesNode = uiapp.previewtree_subj.Children(k);
+            break;
+        end
+    end
+end
+if isempty(sesNode)
+    sesNode = uitreenode(uiapp.previewtree_subj, 'Text', ['ses-', session], 'Tag', sesTag);
+end
+
+node = [];
+if ~isempty(sesNode.Children)
+    for k = 1:numel(sesNode.Children)
+        if strcmp(sesNode.Children(k).Text, type)
+            node = sesNode.Children(k);
+            break;
+        end
+    end
+end
+if isempty(node)
+    node = uitreenode(sesNode, 'Text', type);
+end
+expand(uiapp.previewtree_subj, 'all');
 end
