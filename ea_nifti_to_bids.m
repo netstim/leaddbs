@@ -131,7 +131,7 @@ end
 nifti_table.Task = repmat("-", [N_fnames,1]);
 nifti_table.Run = repmat("-", [N_fnames,1]);
 
-nifti_table = orderfields(nifti_table, [5 6 1 7 8 2 3 4]);
+nifti_table = orderfields(nifti_table, {'Include', 'Filename', 'Type', 'Session', 'Task', 'Acquisition', 'Run', 'Modality'});
 nifti_table = struct2table(nifti_table);
 
 try
@@ -321,24 +321,26 @@ for i = 1:height(uiapp.niiFileTable.Data)
             continue;
         end
 
+        editedCol = uiapp.niiFileTable.Data.Properties.VariableNames{event.Indices(2)};
+
         % set modality for anat image automatically when switching session to "preop"
-        if event.Indices(2) == 3 && event.NewData == "preop" && uiapp.niiFileTable.Data.Type(i) == "anat" && strcmp(modality, 'MRI')
+        if strcmp(editedCol, 'Session') && event.NewData == "preop" && uiapp.niiFileTable.Data.Type(i) == "anat" && strcmp(modality, 'MRI')
             uiapp.niiFileTable.Data.Modality(i) = 'T1w';
             uialert(uiapp.UIFigure, 'Modality falls back to ''T1w'' by default when session changed to ''preop''. Please update the modality accordingly!', '');
 
         % set modality for anat image automatically when switching session to "postop"
-        elseif event.Indices(2) == 3 && event.NewData == "postop" && uiapp.niiFileTable.Data.Type(i) == "anat" && ~strcmp(modality, 'CT')
+        elseif strcmp(editedCol, 'Session') && event.NewData == "postop" && uiapp.niiFileTable.Data.Type(i) == "anat" && ~strcmp(modality, 'CT')
             uiapp.niiFileTable.Data.Modality(i) = 'MRI';
 
         % set task and modality for anat image automatically when switching type to "anat"
-        elseif event.Indices(2) == 6 && event.NewData == "anat"
+        elseif strcmp(editedCol, 'Type') && event.NewData == "anat"
             uiapp.niiFileTable.Data.Task(i) = '-';
             uiapp.niiFileTable.UserData.task_set(i) = 0;
             uialert(uiapp.UIFigure, 'Modality falls back to ''T1w'' by default when type changed to ''anat''. Please update the modality accordingly!', '');
             uiapp.niiFileTable.Data.Modality(i) = 'T1w';
 
         % set task and modality for func image automatically when switching type to "func"
-        elseif event.Indices(2) == 6 && event.NewData == "func"
+        elseif strcmp(editedCol, 'Type') && event.NewData == "func"
             uiapp.niiFileTable.Data.Task(i) = 'rest';
             uiapp.niiFileTable.UserData.task_set(i) = 1;
             uiapp.niiFileTable.Data.Modality(i) = 'bold';
@@ -347,7 +349,7 @@ for i = 1:height(uiapp.niiFileTable.Data)
             end
 
         % set task and modality for dwi image automatically when switching type to "dwi"
-        elseif event.Indices(2) == 6 && event.NewData == "dwi"
+        elseif strcmp(editedCol, 'Type') && event.NewData == "dwi"
             uiapp.niiFileTable.Data.Task(i) = '-';
             uiapp.niiFileTable.UserData.task_set(i) = 0;
             uiapp.niiFileTable.Data.Modality(i) = 'dwi';
