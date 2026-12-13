@@ -143,43 +143,100 @@ if contains(directory, ['derivatives', filesep, 'leaddbs'])
 
         % add missing ones
         options.subj.preproc.dwi  = struct();
-        options.subj.preproc.func = struct('dir', preprocFuncDir);
+        options.subj.preproc.func = struct();
 
+        rawDataDir = fullfile(BIDSRoot, 'rawdata', ['sub-', options.subj.subjId]);
 
-        % rs-fMRI: Read-only discovery (check preprocessing/func first, then rawdata)
-        boldBaseName = '';
-        if isfolder(preprocFuncDir)
-            boldFiles = dir(fullfile(preprocFuncDir, '*_bold.nii'));
-            boldFiles = boldFiles(~strncmp({boldFiles.name}, '._', 2));
-            boldFiles = boldFiles(~startsWith({boldFiles.name}, {'mean', 'r', 'sr', 'hdmean'}));
-            if ~isempty(boldFiles)
-                [~, boldBaseName] = fileparts(boldFiles(1).name);
+        % rs-fMRI: Read-only multi-run discovery (preprocessing/func + rawdata)
+        boldBaseNames = discover_func_basenames(preprocFuncDir, rawDataDir);
+        if ~isempty(boldBaseNames)
+            coregFuncDir      = fullfile(options.subj.subjDir, 'coregistration', 'func');
+            coregTransformDir = fullfile(options.subj.subjDir, 'coregistration', 'transformations');
+            coregCheckregDir  = fullfile(options.subj.subjDir, 'coregistration', 'checkreg');
+
+            if ~isfield(options.subj, 'coreg') || isempty(options.subj.coreg)
+                options.subj.coreg = struct();
             end
-        end
-        if isempty(boldBaseName)
-            rawDataDir = fullfile(BIDSRoot, 'rawdata', ['sub-', options.subj.subjId]);
-            rawBoldFiles = [dir(fullfile(rawDataDir, '**', '*_bold.nii.gz')); ...
-                            dir(fullfile(rawDataDir, '**', '*_bold.nii'))];
-            rawBoldFiles = rawBoldFiles(~strncmp({rawBoldFiles.name}, '._', 2));
-            if ~isempty(rawBoldFiles)
-                [~, boldBaseName, boldExt] = fileparts(rawBoldFiles(1).name);
-                if strcmp(boldExt, '.gz')
-                    [~, boldBaseName] = fileparts(boldBaseName);
+            if ~isfield(options.subj.coreg, 'func')
+                options.subj.coreg.func = struct();
+            end
+            if ~isfield(options.subj.coreg, 'transform')
+                options.subj.coreg.transform = struct();
+            end
+            if ~isfield(options.subj.coreg, 'checkreg')
+                options.subj.coreg.checkreg = struct();
+            end
+            if ~isfield(options.subj.coreg.checkreg, 'func')
+                options.subj.coreg.checkreg.func = struct();
+            end
+
+            % Detect collisions when acq/dir are omitted
+            nBold = numel(boldBaseNames);
+            baseKeys = cell(1, nBold);
+            for fi = 1:nBold
+                [~, baseKeys{fi}] = ea_getfmriprefix(options.subj.subjId, boldBaseNames{fi}, false);
+            end
+
+            firstFuncKey = '';
+            for fi = 1:nBold
+                boldBaseName = boldBaseNames{fi};
+                needsAcqDir = sum(strcmp(baseKeys, baseKeys{fi})) > 1;
+                [funcPrefix, funcKey] = ea_getfmriprefix(options.subj.subjId, boldBaseName, needsAcqDir);
+                if isfield(options.subj.preproc.func, funcKey)
+                    % Fallback disambiguation if even acq/dir match
+                    funcKey = matlab.lang.makeValidName(sprintf('%s_%d', funcKey, fi));
                 end
+                if isempty(firstFuncKey)
+                    firstFuncKey = funcKey;
+                end
+
+                sesTok = regexp(boldBaseName, '(?<=_ses-)[^_]+', 'match', 'once');
+                boldPath       = fullfile(preprocFuncDir, [boldBaseName, '.nii']);
+                jsonPath       = fullfile(preprocFuncDir, [boldBaseName, '.json']);
+                realignedPath  = fullfile(preprocFuncDir, [funcPrefix, 'desc-realigned_bold.nii']);
+                boldrefPath    = fullfile(preprocFuncDir, [funcPrefix, 'boldref.nii']);
+                rpPath         = fullfile(preprocFuncDir, [funcPrefix, 'desc-confounds_motion.txt']);
+                smoothedPath   = fullfile(preprocFuncDir, [funcPrefix, 'desc-preproc_bold.nii']);
+                gmMaskPath     = fullfile(preprocFuncDir, [funcPrefix, 'space-BOLD_label-GM_mask.nii']);
+                wmMaskPath     = fullfile(preprocFuncDir, [funcPrefix, 'space-BOLD_label-WM_mask.nii']);
+                csfMaskPath    = fullfile(preprocFuncDir, [funcPrefix, 'space-BOLD_label-CSF_mask.nii']);
+
+                boldrefCoregPath = fullfile(coregFuncDir, [funcPrefix, 'space-anchorNative_boldref.nii']);
+                [~, boldrefCoregName] = fileparts(boldrefCoregPath);
+                modBoldref = ea_getmodality(boldrefPath);
+
+                options.subj.preproc.func.(funcKey) = struct( ...
+                    'key',       funcKey, ...
+                    'ses',       sesTok, ...
+                    'prefix',    funcPrefix, ...
+                    'bold',      boldPath, ...
+                    'json',      jsonPath, ...
+                    'realigned', realignedPath, ...
+                    'boldref',   boldrefPath, ...
+                    'rp',        rpPath, ...
+                    'smoothed',  smoothedPath, ...
+                    'gmMask',    gmMaskPath, ...
+                    'wmMask',    wmMaskPath, ...
+                    'csfMask',   csfMaskPath);
+
+                options.subj.coreg.func.(funcKey) = struct( ...
+                    'boldref', boldrefCoregPath);
+
+                options.subj.coreg.transform.(modBoldref) = struct( ...
+                    'forwardBaseName', fullfile(coregTransformDir, [funcPrefix, 'from-BOLD_to-anchorNative_desc-']), ...
+                    'inverseBaseName', fullfile(coregTransformDir, [funcPrefix, 'from-anchorNative_to-BOLD_desc-']));
+
+                options.subj.coreg.checkreg.func.(funcKey) = struct( ...
+                    'boldref', fullfile(coregCheckregDir, [boldrefCoregName, '.png']));
             end
-        end
-        if ~isempty(boldBaseName)
-            targetBold = fullfile(preprocFuncDir, [boldBaseName, '.nii']);
-            options.prefs.rest = strrep(targetBold, [options.subj.subjDir, filesep], '');
-            srFile = fullfile(preprocFuncDir, ['sr', boldBaseName, '.nii']);
-            if isfile(srFile)
-                options.prefs.pprest = strrep(srFile, [options.subj.subjDir, filesep], '');
+
+            if ~isempty(firstFuncKey)
+                options = ea_setfmrisession(options, firstFuncKey);
             end
         end
 
         % DWI: Read-only multi-session discovery (preprocessing/dwi + rawdata)
         derivDwiDir = fullfile(options.subj.subjDir, 'preprocessing', 'dwi');
-        rawDataDir  = fullfile(BIDSRoot, 'rawdata', ['sub-', options.subj.subjId]);
         dwiBaseNames = discover_dwi_basenames(derivDwiDir, rawDataDir);
 
         if ~isempty(dwiBaseNames)
@@ -368,6 +425,48 @@ end
 
 baseNames = unique(baseNames, 'stable');
 % Sort with ses-preop first, then alphabetical
+isPreop = cellfun(@(s) ~isempty(regexp(s, '_ses-preop_', 'once')), baseNames);
+preopNames = sort(baseNames(isPreop));
+otherNames = sort(baseNames(~isPreop));
+baseNames = [preopNames, otherNames];
+
+
+function baseNames = discover_func_basenames(derivFuncDir, rawDataDir)
+% Collect unique raw BOLD base names across preprocessing/func and rawdata,
+% excluding derived files (desc-realigned, desc-preproc, legacy r/sr/mean/hdmean).
+baseNames = {};
+
+if isfolder(derivFuncDir)
+    boldFiles = dir(fullfile(derivFuncDir, '*_bold.nii'));
+    boldFiles = boldFiles(~strncmp({boldFiles.name}, '._', 2));
+    boldFiles = boldFiles(~startsWith({boldFiles.name}, {'mean', 'r', 'sr', 'hdmean'}));
+    for i = 1:numel(boldFiles)
+        [~, nm] = fileparts(boldFiles(i).name);
+        if endsWith(nm, {'_desc-realigned_bold', '_desc-preproc_bold'})
+            continue;
+        end
+        baseNames{end+1} = nm;
+    end
+end
+
+if isfolder(rawDataDir)
+    rawBoldFiles = [dir(fullfile(rawDataDir, '**', '*_bold.nii.gz')); ...
+                    dir(fullfile(rawDataDir, '**', '*_bold.nii'))];
+    rawBoldFiles = rawBoldFiles(~strncmp({rawBoldFiles.name}, '._', 2));
+    for i = 1:numel(rawBoldFiles)
+        [~, nm, ext] = fileparts(rawBoldFiles(i).name);
+        if strcmp(ext, '.gz')
+            [~, nm] = fileparts(nm);
+        end
+        baseNames{end+1} = nm;
+    end
+end
+
+if isempty(baseNames)
+    return;
+end
+
+baseNames = unique(baseNames, 'stable');
 isPreop = cellfun(@(s) ~isempty(regexp(s, '_ses-preop_', 'once')), baseNames);
 preopNames = sort(baseNames(isPreop));
 otherNames = sort(baseNames(~isPreop));

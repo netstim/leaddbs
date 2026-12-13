@@ -111,53 +111,37 @@ if doStruc
 end
 
 %% functional parts
+funcKeys = {};
+restfiles = struct('name', {}, 'folder', {});
 if options.lc.func.compute_GM || options.lc.func.compute_CM
     disp('*** Performing functional parts of LEAD-Connectome...');
 
-    % Copy any missing rs-fMRI files from rawdata to preprocessing/func
     directory = [options.root, options.patientname, filesep];
-    options = ea_prepare_fmri_bids(options);
-    preprocFuncDir = fullfile(directory, 'preprocessing', 'func');
-
-    boldFiles = [];
-    if isfolder(preprocFuncDir)
-        boldFiles = dir(fullfile(preprocFuncDir, '*_bold.nii'));
-        boldFiles = boldFiles(~strncmp({boldFiles.name}, '._', 2));
-        boldFiles = boldFiles(~startsWith({boldFiles.name}, {'mean', 'r', 'sr', 'hdmean'}));
+    if contains(directory, 'derivatives') || contains(directory, 'leaddbs')
+        options = ea_prepare_fmri_bids(options);
+        options = ea_lc_resolve_anat_anchor(options);
     end
-    
-    % get files with rs-fMRI data
-    % BIDS-aware: Build restfiles struct consistently
-    if ~isempty(boldFiles)
-        % Found BOLD files in preprocessing/func
-        options.prefs.n_rest = numel(boldFiles);
-        % Build restfiles struct with relative paths
-        restfiles = struct('name', {}, 'folder', {});
-        for i = 1:numel(boldFiles)
-            % Store relative path from subject directory
-            restfiles(i).name = strrep(fullfile(boldFiles(i).folder, boldFiles(i).name), directory, '');
-            restfiles(i).folder = directory;
-        end
-    elseif isfield(options.prefs, 'rest') && ~isempty(options.prefs.rest) && contains(options.prefs.rest, filesep)
-        % BIDS mode: rest is already set to a relative path
-        restfiles = struct('name', options.prefs.rest, 'folder', directory);
-        options.prefs.n_rest = 1;
+
+    if isfield(options, 'subj') && isfield(options.subj, 'preproc') && ...
+            isfield(options.subj.preproc, 'func') && isstruct(options.subj.preproc.func)
+        funcKeys = fieldnames(options.subj.preproc.func);
+    end
+
+    if ~isempty(funcKeys)
+        options.prefs.n_rest = numel(funcKeys);
     else
-        % Classic mode: search for rest files using search string
+        % Classic mode fallback: search for rest files using search string
         if ~isfield(options.prefs, 'rest_searchstring')
             options.prefs.rest_searchstring = 'rest*.nii';
         end
         restfilesRaw = dir([options.root,options.patientname,filesep,options.prefs.rest_searchstring]);
         options.prefs.n_rest = numel(restfilesRaw);
-        % Convert to relative paths
-        restfiles = struct('name', {}, 'folder', {});
         for i = 1:numel(restfilesRaw)
-            restfiles(i).name = restfilesRaw(i).name;  % Classic mode: just filename
+            restfiles(i).name = restfilesRaw(i).name;
             restfiles(i).folder = directory;
         end
     end
 
-    % display number of rs-fMRI files to analyze
     disp(['*** ' num2str(options.prefs.n_rest) ' rs-fMRI files to analyze...']);
 end
 
@@ -166,47 +150,51 @@ if options.lc.func.compute_CM
     if ~exist([options.root,options.patientname,filesep,'connectomics'],'dir')
         mkdir([options.root,options.patientname,filesep,'connectomics']);
     end
-    % set export folder and check if it exists
     expfolder=[options.root,options.patientname,filesep,'connectomics',filesep,options.lc.general.parcellation,filesep];
     if ~exist(expfolder,'dir')
         mkdir(expfolder);
     end
-    [~, presentfiles] = ea_assignpretra(options);
-    % set filenames for each rs-fMRI file
-    for irest = 1:options.prefs.n_rest
-        % set filenames for this iteration
-        options.prefs.rest = restfiles(irest).name;
-        
-        % BIDS FIX: Use ea_prependFilename to preserve paths
-        options.prefs.pprest = ea_prependFilename(options.prefs.rest, 'sr'); % preprocessed rs-fMRI data
-        options.prefs.glrest = ea_prependFilename(options.prefs.rest, 'glr'); % preprocessed and normalized rs-fMRI data
-        
-        % Get just the basename for the timecourse filename
-        [~,name,ext] = fileparts(restfiles(irest).name);
-        options.prefs.gmtc=strcat(name,'_tc.mat'); % extracted timecourses of resting state fMRI data
 
-        % create connectivity matrix for each rs-fMRI file
-        % BIDS FIX: Use simple file check instead of ea_reglocked
-        cmFile = [expfolder,ea_stripext(options.prefs.rest),'_fMRI_CM.mat'];
-        if ~exist(cmFile, 'file')
-            disp(['Creating connectivity matrix for rs-fMRI file #',num2str(irest),': ',options.prefs.rest]);
-            [fMRI_CM, gmtc]=ea_createCM_fmri(options);
-            cm=ea_export_CM_png(fMRI_CM,['fMRI Connectivity matrix for ',name],options);
-            save([expfolder,options.prefs.gmtc],'gmtc');
-            save([expfolder,name,'_fMRI_CM.mat'],'fMRI_CM','-v7.3');
-            saveas(cm,[expfolder,name,'_fMRI_CM.png']);
+    for irest = 1:options.prefs.n_rest
+        if ~isempty(funcKeys)
+            fKey = funcKeys{irest};
+            funcOpts = ea_setfmrisession(options, fKey);
+            funcPrefix = options.subj.preproc.func.(fKey).prefix;
+            cmBase = [funcPrefix, 'desc-fmri_CM'];
+            cmTitle = ['fMRI Connectivity matrix (', fKey, ')'];
         else
-            disp(['Connectivity matrix already exists for: ',options.prefs.rest]);
-        end % end loop for this rs-fMRI file
-    end % end loop for for all rs-fMRI files
-end % end connectivity matrix section
+            funcOpts = options;
+            funcOpts.prefs.rest = restfiles(irest).name;
+            funcOpts.prefs.pprest = ea_prependFilename(funcOpts.prefs.rest, 'sr');
+            funcOpts.prefs.glrest = ea_prependFilename(funcOpts.prefs.rest, 'glr');
+            [~, name] = fileparts(restfiles(irest).name);
+            funcOpts.prefs.gmtc = strcat(name, '_tc.mat');
+            cmBase = [name, '_fMRI_CM'];
+            cmTitle = ['fMRI Connectivity matrix for ', name];
+        end
+
+        cmMatPath = fullfile(expfolder, [cmBase, '.mat']);
+        cmPngPath = fullfile(expfolder, [cmBase, '.png']);
+        tcMatPath = fullfile(expfolder, funcOpts.prefs.gmtc);
+
+        if ~isfile(cmMatPath) || overwrite
+            disp(['Creating connectivity matrix for rs-fMRI file #',num2str(irest),': ',funcOpts.prefs.rest]);
+            [fMRI_CM, gmtc] = ea_createCM_fmri(funcOpts);
+            cm = ea_export_CM_png(fMRI_CM, cmTitle, funcOpts);
+            save(tcMatPath, 'gmtc');
+            save(cmMatPath, 'fMRI_CM', '-v7.3');
+            saveas(cm, cmPngPath);
+        else
+            disp(['Connectivity matrix already exists, skipping: ', cmMatPath]);
+        end
+    end
+end
 
 if options.lc.func.compute_GM || options.lc.func.compute_CM
     disp(['*** Done analyzing ' num2str(options.prefs.n_rest) ' rs-fMRI files...']);
 end
 
 % graph metrics section below:
-% for multiple file support: need to edit `ea_computeGM`
 if options.lc.func.compute_GM || options.lc.struc.compute_GM % perform graph metrics
     if ~exist([options.root,options.patientname,filesep,'connectomics'],'dir')
         mkdir([options.root,options.patientname,filesep,'connectomics']);
@@ -221,12 +209,22 @@ if options.lc.func.compute_GM || options.lc.struc.compute_GM % perform graph met
     threshs=cell(0);
     fs=[]; % functional/structural measure (for structure-function similarity)
     if options.lc.func.compute_GM
-        for irest = 1:options.prefs.n_rest
-            modes{end+1}='fMRI';
-            [~,rbase]=fileparts(restfiles(irest).name);
-            finas{end+1}=[rbase,'_fMRI'];
-            threshs{end+1}=options.lc.graph.fthresh;
-            fs(end+1)=1;
+        if ~isempty(funcKeys)
+            for irest = 1:numel(funcKeys)
+                funcPrefix = options.subj.preproc.func.(funcKeys{irest}).prefix;
+                modes{end+1}='fMRI';
+                finas{end+1}=[funcPrefix, 'desc-fmri'];
+                threshs{end+1}=options.lc.graph.fthresh;
+                fs(end+1)=1;
+            end
+        else
+            for irest = 1:options.prefs.n_rest
+                modes{end+1}='fMRI';
+                [~,rbase]=fileparts(restfiles(irest).name);
+                finas{end+1}=[rbase,'_fMRI'];
+                threshs{end+1}=options.lc.graph.fthresh;
+                fs(end+1)=1;
+            end
         end
     end
 

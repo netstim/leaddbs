@@ -6,12 +6,12 @@ done = 0;
 % Set anchor image
 anchor = options.subj.coreg.anat.preop.(options.subj.AnchorModality);
 
-% Set moving and output images: anatomical pre-op MRIs first, then DWI b0s
+% Set moving and output images: anatomical pre-op MRIs, DWI b0s, then fMRI boldrefs
 preopImage = rmfield(options.subj.preproc.anat.preop, options.subj.AnchorModality);
 coregImage = rmfield(options.subj.coreg.anat.preop, options.subj.AnchorModality);
 moving = struct2cell(preopImage);
 output = struct2cell(coregImage);
-isAnat = true(size(moving));
+modType = repmat({'anat'}, size(moving));
 
 if isfield(options.subj.preproc, 'dwi') && isstruct(options.subj.preproc.dwi) && ...
         isfield(options.subj.coreg, 'dwi') && isstruct(options.subj.coreg.dwi)
@@ -23,7 +23,22 @@ if isfield(options.subj.preproc, 'dwi') && isstruct(options.subj.preproc.dwi) &&
                 isfield(options.subj.coreg.dwi.(sesKey), 'b0')
             moving{end+1, 1} = options.subj.preproc.dwi.(sesKey).b0;
             output{end+1, 1} = options.subj.coreg.dwi.(sesKey).b0;
-            isAnat(end+1, 1) = false;
+            modType{end+1, 1} = 'dwi';
+        end
+    end
+end
+
+if isfield(options.subj.preproc, 'func') && isstruct(options.subj.preproc.func) && ...
+        isfield(options.subj.coreg, 'func') && isstruct(options.subj.coreg.func)
+    funcKeys = fieldnames(options.subj.preproc.func);
+    for f = 1:numel(funcKeys)
+        fKey = funcKeys{f};
+        if isfield(options.subj.preproc.func.(fKey), 'boldref') && ...
+                isfield(options.subj.coreg.func, fKey) && ...
+                isfield(options.subj.coreg.func.(fKey), 'boldref')
+            moving{end+1, 1} = options.subj.preproc.func.(fKey).boldref;
+            output{end+1, 1} = options.subj.coreg.func.(fKey).boldref;
+            modType{end+1, 1} = 'func';
         end
     end
 end
@@ -37,7 +52,7 @@ output_approved = cellfun(@(x) logical(ea_reglocked(options, x)), output);
 % Remove non-existing moving image and approved output image
 moving(~moving_exists | output_approved) = [];
 output(~moving_exists | output_approved) = [];
-isAnat(~moving_exists | output_approved) = [];
+modType(~moving_exists | output_approved) = [];
 
 % Return if no image remains
 if isempty(moving)
@@ -56,7 +71,7 @@ anatCoregRerun = false;
 
 for i=1:length(moving)
     modName = ea_getmodality(moving{i});
-    if isAnat(i)
+    if strcmp(modType{i}, 'anat')
         anatCoregRerun = true;
     end
     ea_dumpmethod(options, 'coreg', modName);
@@ -69,7 +84,7 @@ for i=1:length(moving)
     % run never leaves a DWI-space FA under the anchor-space name.
     otherfiles = {};
     faCoreg = '';
-    if ~isAnat(i)
+    if strcmp(modType{i}, 'dwi')
         [faNative, faCoreg] = ea_getfapaths(options, moving{i});
         if isfile(faNative)
             [faDir, faName, faExt] = fileparts(faCoreg);

@@ -1,6 +1,7 @@
 function options = ea_prepare_fmri_bids(options)
-% Copy rs-fMRI (BOLD) files from BIDS rawdata to derivatives/preprocessing/func
-% when missing, and populate options.prefs.rest (and pprest if present).
+% Copy rs-fMRI (BOLD) files and BIDS JSON sidecars from rawdata to
+% derivatives/preprocessing/func when missing, then refresh options via
+% ea_getptopts so all runs are registered under options.subj.preproc.func.
 
 directory = [options.root, options.patientname, filesep];
 preprocFuncDir = fullfile(directory, 'preprocessing', 'func');
@@ -20,7 +21,6 @@ try
                     dir(fullfile(rawDataDir, '**', '*_bold.nii'))];
     rawBoldFiles = rawBoldFiles(~strncmp({rawBoldFiles.name}, '._', 2));
 
-    % Copy any missing BOLD files from rawdata to preprocessing/func
     if ~isempty(rawBoldFiles)
         if ~isfolder(preprocFuncDir)
             mkdir(preprocFuncDir);
@@ -42,24 +42,18 @@ try
                     copyfile(srcBold, targetBold);
                 end
             end
-        end
-    end
 
-    % Update options.prefs.rest to the first unpreprocessed BOLD file in preprocessing/func
-    if isfolder(preprocFuncDir)
-        boldFiles = dir(fullfile(preprocFuncDir, '*_bold.nii'));
-        boldFiles = boldFiles(~strncmp({boldFiles.name}, '._', 2));
-        boldFiles = boldFiles(~startsWith({boldFiles.name}, {'mean', 'r', 'sr', 'hdmean'}));
-        if ~isempty(boldFiles)
-            fullBoldPath = fullfile(boldFiles(1).folder, boldFiles(1).name);
-            options.prefs.rest = strrep(fullBoldPath, directory, '');
-            [fDir, fName, fExt] = fileparts(fullBoldPath);
-            srFile = fullfile(fDir, ['sr', fName, fExt]);
-            if isfile(srFile)
-                options.prefs.pprest = strrep(srFile, directory, '');
+            % Copy BIDS JSON sidecar if present in rawdata
+            srcJson = fullfile(rawBoldFiles(i).folder, [boldBaseName, '.json']);
+            targetJson = fullfile(preprocFuncDir, [boldBaseName, '.json']);
+            if isfile(srcJson) && ~isfile(targetJson)
+                copyfile(srcJson, targetJson);
             end
         end
     end
+
+    % Refresh options so options.subj.{preproc,coreg}.func and options.prefs.* are populated
+    options = ea_getptopts(directory, options);
 catch ME
     warning('Failed to prepare rs-fMRI files: %s', ME.message);
 end

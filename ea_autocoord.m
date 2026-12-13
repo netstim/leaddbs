@@ -359,7 +359,29 @@ if ~strcmp(options.patientname,'No Patient Selected') && ~isempty(options.patien
             end
         end
 
-        % Coregister all pre-op MRIs and DWI b0s to anchor
+        % If doing coregistration and there is fMRI -> prepare all BOLD runs
+        % and run SPM realignment to produce boldref before coregistration
+        options = ea_prepare_fmri_bids(options);
+        funcKeys = {};
+        if isfield(options.subj, 'preproc') && isfield(options.subj.preproc, 'func') && ...
+                isstruct(options.subj.preproc.func)
+            funcKeys = fieldnames(options.subj.preproc.func);
+        end
+        for fk = 1:numel(funcKeys)
+            funcOpts = ea_setfmrisession(options, funcKeys{fk});
+            if isfile(fullfile(funcOpts.subj.subjDir, funcOpts.prefs.rest))
+                if ~isfile(fullfile(funcOpts.subj.subjDir, funcOpts.prefs.rest_boldref)) || ...
+                        ~isfile(fullfile(funcOpts.subj.subjDir, funcOpts.prefs.rest_realigned))
+                    try
+                        ea_realign_fmri(funcOpts);
+                    catch MEfmri
+                        warning('Lead-Connectome fMRI preparation: automatic realignment / boldref export failed (%s): %s', funcKeys{fk}, MEfmri.message);
+                    end
+                end
+            end
+        end
+
+        % Coregister all pre-op MRIs, DWI b0s, and fMRI boldrefs to anchor
         coregDone = ea_coregpreopmr(options);
 
         % Ensure FA in anchor space is up to date for every DWI session
@@ -430,14 +452,15 @@ if ~strcmp(options.patientname,'No Patient Selected') && ~isempty(options.patien
             isfield(options, 'checkregdmri') || isfield(options, 'checkregfmri');
         doCheckregAnat = ~hasScopedCheckreg || (isfield(options, 'checkreganat') && options.checkreganat);
         doCheckregDmri = isfield(options, 'checkregdmri') && options.checkregdmri;
+        doCheckregFmri = isfield(options, 'checkregfmri') && options.checkregfmri;
 
-        % Refresh options when dMRI checkreg is requested so all DWI sessions are populated
-        if doCheckregDmri
+        % Refresh options when dMRI/fMRI checkreg is requested so all DWI/fMRI sessions are populated
+        if doCheckregDmri || doCheckregFmri
             options = ea_getptopts(options.subj.subjDir, options);
         end
 
         % Export checkreg figures
-        if (doCheckregAnat || doCheckregDmri) && ...
+        if (doCheckregAnat || doCheckregDmri || doCheckregFmri) && ...
                 isempty(ea_regexpdir([options.subj.coregDir, filesep, 'checkreg'], '^(?!\.).*\.png$'))
             ea_gencheckregfigs(options, 'coreg');
         end

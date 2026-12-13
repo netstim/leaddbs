@@ -70,7 +70,7 @@ if options.lc.graph.struc_func_sim
         C=ea_sfs(X,Y);
 
         if startsWith(finas{mode}, 'sub-')
-            sfsPrefix = regexprep(finas{mode}, '_fMRI$', '');
+            sfsPrefix = regexprep(finas{mode}, '(_desc-fmri|_fMRI)$', '');
             if ~isempty(dwiSes) && ~strcmp(dwiSes, fmriSes)
                 sfsBase = [sfsPrefix, '_desc-', dwiSes, 'Dwi'];
             else

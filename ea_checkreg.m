@@ -73,10 +73,11 @@ else
     doFmri = false;
 end
 
-% Get coregistered pre-op anatomical images (except anchor) and DWI images separately
+% Get coregistered pre-op anatomical images (except anchor), DWI, and fMRI images separately
 anatPreopStruct = rmfield(options.subj.coreg.anat.preop, options.subj.AnchorModality);
 anatPreopCoregImages = struct2cell(anatPreopStruct);
 dmriCoregImages = get_ordered_dwi_coreg_images(options);
+fmriCoregImages = get_ordered_func_coreg_images(options);
 
 % Get coregistered post-op images
 if strcmp(options.subj.postopModality, 'CT')
@@ -115,8 +116,13 @@ if doDmri
 end
 
 % fMRI
+if doFmri
+    fmriImages = fmriCoregImages(cellfun(@isfile, fmriCoregImages));
+    checkregImages = [checkregImages; fmriImages];
+end
+
 b0restanchor = cell(length(checkregImages), 1);
-if doFmri && isfield(options.prefs, 'rest_searchstring')
+if doFmri && isempty(fmriCoregImages) && isfield(options.prefs, 'rest_searchstring')
     restfiles = dir([options.root,options.patientname,filesep,options.prefs.rest_searchstring]);
     options.prefs.n_rest = numel(restfiles);
     for irest = 1:options.prefs.n_rest
@@ -235,6 +241,8 @@ else
 
         if is_dmri_modality(currvol)
             checkregFig = find_dwi_checkreg_fig(options, currvol);
+        elseif is_fmri_modality(currvol)
+            checkregFig = find_func_checkreg_fig(options, currvol);
         else
             % Determine session from filename when possible; fall back to
             % probing which checkreg sub-struct actually contains this modality
@@ -271,10 +279,10 @@ else % normal anatomical 2 anatomical registration
         % Get all coreg modalities
         coregLog = loadjson(options.subj.coreg.log.method);
         modalities = fieldnames(coregLog.approval);
-        % Exclude postop modalities and DWI-derived modalities (b0/fa)
+        % Exclude postop modalities, DWI-derived (b0/fa), and fMRI-derived (boldref)
         modalities(endsWith(modalities, {'CT', '_MRI'}) | ...
-            ismember(lower(modalities), {'b0', 'fa'}) | ...
-            endsWith(lower(modalities), {'_b0', '_fa'})) = [];
+            ismember(lower(modalities), {'b0', 'fa', 'boldref'}) | ...
+            endsWith(lower(modalities), {'_b0', '_fa', '_boldref'})) = [];
         % Exclude current modalities
         currentModality = ea_getmodality(currvol);
         modalities(ismember(modalities, currentModality)) = [];
@@ -506,6 +514,12 @@ else % MR (including B0 and FA, see "other images" below)
                     end
                 end
             end
+            if isfield(dwiOpts.subj.preproc, 'func')
+                dwiOpts.subj.preproc.func = struct();
+            end
+            if isfield(dwiOpts.subj.coreg, 'func')
+                dwiOpts.subj.coreg.func = struct();
+            end
             ea_coregpreopmr(dwiOpts);
 
             [dwiOpts, faCoreg] = refresh_fa_after_b0_coreg(dwiOpts, sesKey);
@@ -526,6 +540,48 @@ else % MR (including B0 and FA, see "other images" below)
 
             fprintf('\nRegenerating checkreg figure...\n\n');
             ea_gencheckregpair(currvol, anchorImage, find_dwi_checkreg_fig(options, currvol));
+        elseif is_fmri_modality(currvol)
+            fKey = resolve_func_key(options, currvol);
+            funcOpts = options;
+            if ~isempty(fKey)
+                funcOpts = ea_setfmrisession(funcOpts, fKey);
+                anatFields = setdiff(fieldnames(funcOpts.subj.preproc.anat.preop), {funcOpts.subj.AnchorModality});
+                for f = 1:numel(anatFields)
+                    funcOpts.subj.preproc.anat.preop = rmfield(funcOpts.subj.preproc.anat.preop, anatFields{f});
+                    funcOpts.subj.coreg.anat.preop = rmfield(funcOpts.subj.coreg.anat.preop, anatFields{f});
+                end
+                otherFunc = setdiff(fieldnames(funcOpts.subj.preproc.func), {fKey});
+                for f = 1:numel(otherFunc)
+                    funcOpts.subj.preproc.func = rmfield(funcOpts.subj.preproc.func, otherFunc{f});
+                    if isfield(funcOpts.subj.coreg.func, otherFunc{f})
+                        funcOpts.subj.coreg.func = rmfield(funcOpts.subj.coreg.func, otherFunc{f});
+                    end
+                end
+            end
+            if isfield(funcOpts.subj.preproc, 'dwi')
+                funcOpts.subj.preproc.dwi = struct();
+            end
+            if isfield(funcOpts.subj.coreg, 'dwi')
+                funcOpts.subj.coreg.dwi = struct();
+            end
+            ea_coregpreopmr(funcOpts);
+
+            % Clean downstream BOLD-space masks and parcellations for this run
+            if ~isempty(fKey) && isfield(options.subj.preproc.func, fKey)
+                fp = options.subj.preproc.func.(fKey);
+                ea_delete({fp.gmMask, fp.wmMask, fp.csfMask});
+                parcdirs = dir(fullfile(directory, 'connectomics'));
+                for pd = 1:numel(parcdirs)
+                    if parcdirs(pd).isdir && ~startsWith(parcdirs(pd).name, '.') && ...
+                            ~ismember(parcdirs(pd).name, {'dMRI', 'log'})
+                        parcSubDir = fullfile(directory, 'connectomics', parcdirs(pd).name);
+                        ea_delete(fullfile(parcSubDir, [fp.prefix, 'space-BOLD_dseg.*']));
+                    end
+                end
+            end
+
+            fprintf('\nRegenerating checkreg figure...\n\n');
+            ea_gencheckregpair(currvol, anchorImage, find_func_checkreg_fig(options, currvol));
         else
             session = regexp(currvol, '(?<=_ses-)(preop|postop)', 'match', 'once');
             modality = ea_getmodality(currvol);
@@ -548,6 +604,12 @@ else % MR (including B0 and FA, see "other images" below)
                 end
                 if isfield(anatOpts.subj.coreg, 'dwi')
                     anatOpts.subj.coreg.dwi = struct();
+                end
+                if isfield(anatOpts.subj.preproc, 'func')
+                    anatOpts.subj.preproc.func = struct();
+                end
+                if isfield(anatOpts.subj.coreg, 'func')
+                    anatOpts.subj.coreg.func = struct();
                 end
                 preopFields = fieldnames(anatOpts.subj.preproc.anat.preop);
                 preopFields = setdiff(preopFields, {anatOpts.subj.AnchorModality, modality});
@@ -697,6 +759,54 @@ if ~isempty(sesKey) && isfield(options.subj.coreg, 'checkreg') && ...
         isfield(options.subj.coreg.checkreg.dwi, sesKey) && ...
         isfield(options.subj.coreg.checkreg.dwi.(sesKey), kind)
     figPath = options.subj.coreg.checkreg.dwi.(sesKey).(kind);
+else
+    [~, nm] = fileparts(currvol);
+    figPath = fullfile(options.subj.coregDir, 'checkreg', [nm, '.png']);
+end
+
+
+function tf = is_fmri_modality(imagePath)
+mod = lower(ea_getmodality(imagePath));
+tf = strcmp(mod, 'boldref') || endsWith(mod, '_boldref');
+
+
+function images = get_ordered_func_coreg_images(options)
+images = {};
+if ~isfield(options.subj, 'coreg') || ~isfield(options.subj.coreg, 'func') || ...
+        ~isstruct(options.subj.coreg.func)
+    return;
+end
+funcKeys = fieldnames(options.subj.coreg.func);
+for f = 1:numel(funcKeys)
+    fn = options.subj.coreg.func.(funcKeys{f});
+    if isfield(fn, 'boldref')
+        images{end+1, 1} = fn.boldref;
+    end
+end
+
+
+function fKey = resolve_func_key(options, currvol)
+fKey = '';
+if isfield(options.subj, 'coreg') && isfield(options.subj.coreg, 'func') && ...
+        isstruct(options.subj.coreg.func)
+    funcKeys = fieldnames(options.subj.coreg.func);
+    for f = 1:numel(funcKeys)
+        fn = options.subj.coreg.func.(funcKeys{f});
+        if isfield(fn, 'boldref') && strcmp(fn.boldref, currvol)
+            fKey = funcKeys{f};
+            return;
+        end
+    end
+end
+
+
+function figPath = find_func_checkreg_fig(options, currvol)
+fKey = resolve_func_key(options, currvol);
+if ~isempty(fKey) && isfield(options.subj.coreg, 'checkreg') && ...
+        isfield(options.subj.coreg.checkreg, 'func') && ...
+        isfield(options.subj.coreg.checkreg.func, fKey) && ...
+        isfield(options.subj.coreg.checkreg.func.(fKey), 'boldref')
+    figPath = options.subj.coreg.checkreg.func.(fKey).boldref;
 else
     [~, nm] = fileparts(currvol);
     figPath = fullfile(options.subj.coregDir, 'checkreg', [nm, '.png']);

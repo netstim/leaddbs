@@ -92,20 +92,39 @@ if exist('directory','var') && ~isempty(directory)
 
     % fMRI - parcellations:
     if checkfmri
-        % check if rest_tc are present:
-        if isfile(fullfile(directory, 'connectomics', selectedparc, 'rest_tc.mat'))
+        % check if rest_tc or BIDS *_desc-fmri_tc.mat are present:
+        parcConnDir = fullfile(directory, 'connectomics', selectedparc);
+        hasTc = isfile(fullfile(parcConnDir, 'rest_tc.mat')) || ...
+            ~isempty(dir(fullfile(parcConnDir, '*_desc-fmri_tc.mat')));
+        if hasTc
             modlist{cnt}='Patient''s fMRI time courses';
             type(cnt)=2;
             cnt=cnt+1;
         end
 
-        % fMRI - raw files:
-        ffis=dir(fullfile(directory, options.prefs.rest_searchstring));
-        for ff=1:length(ffis)
-            [~, restfname] = fileparts(ffis(ff).name);
-            modlist{cnt} = ['Patient''s fMRI - ', restfname];
-            type(cnt)=2;
-            cnt=cnt+1;
+        % fMRI - raw files (BIDS first, then classic fallback):
+        addedFmri = false;
+        if isfield(options, 'subj') && isfield(options.subj, 'preproc') && ...
+                isfield(options.subj.preproc, 'func') && isstruct(options.subj.preproc.func)
+            fKeys = fieldnames(options.subj.preproc.func);
+            for fk = 1:numel(fKeys)
+                if isfile(options.subj.preproc.func.(fKeys{fk}).bold)
+                    [~, restfname] = fileparts(options.subj.preproc.func.(fKeys{fk}).bold);
+                    modlist{cnt} = ['Patient''s fMRI - ', restfname];
+                    type(cnt)=2;
+                    cnt=cnt+1;
+                    addedFmri = true;
+                end
+            end
+        end
+        if ~addedFmri && isfield(options.prefs, 'rest_searchstring')
+            ffis=dir(fullfile(directory, options.prefs.rest_searchstring));
+            for ff=1:length(ffis)
+                [~, restfname] = fileparts(ffis(ff).name);
+                modlist{cnt} = ['Patient''s fMRI - ', restfname];
+                type(cnt)=2;
+                cnt=cnt+1;
+            end
         end
     end
     

@@ -91,11 +91,35 @@ for tmpt = 1:signallength
     interpol_tc(:,tmpt) = thisvol(:);
 end
 
-trPath = fullfile(directory, 'prefs', 'TR.mat');
-if ~isfile(trPath)
-    trPath = fullfile(directory, 'TR.mat');
+TR = [];
+jsonCandidates = { ...
+    fullfile(directory, 'preprocessing', 'func', [restfname, '.json']), ...
+    fullfile(directory, [restfname, '.json'])};
+for jc = 1:numel(jsonCandidates)
+    if isfile(jsonCandidates{jc})
+        try
+            jmeta = loadjson(jsonCandidates{jc});
+            if isfield(jmeta, 'RepetitionTime') && isnumeric(jmeta.RepetitionTime) && jmeta.RepetitionTime > 0
+                TR = double(jmeta.RepetitionTime);
+                break;
+            end
+        catch
+        end
+    end
 end
-load(trPath);
+if isempty(TR)
+    trPath = fullfile(directory, 'prefs', 'TR.mat');
+    if ~isfile(trPath)
+        trPath = fullfile(directory, 'TR.mat');
+    end
+    if isfile(trPath)
+        load(trPath, 'TR');
+    elseif isfield(options, 'lc') && isfield(options.lc, 'func') && isfield(options.lc.func, 'prefs')
+        TR = options.lc.func.prefs.TR;
+    else
+        TR = 2;
+    end
+end
 
 %% Data corrections steps
 disp('Calculating C2 and CSF-signals for signal regression...');

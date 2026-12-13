@@ -1,21 +1,46 @@
 function warpedParc = ea_warp_parcellation(reference, options)
 % Warp a standard-space parcellation into anchor-native space and then into
-% the target modality space (DWI b0 or fMRI rest), returning the path of the
-% target-space parcellation NIfTI.
+% the target modality space (DWI b0 or fMRI boldref), returning the path of
+% the target-space parcellation NIfTI.
 
 directory = [options.root, options.patientname, filesep];
 overwrite = isfield(options, 'overwriteapproved') && options.overwriteapproved;
 isBIDS = isfield(options, 'subj') && isfield(options.subj, 'subjId') && ~isempty(options.subj.subjId);
 
 % Identify target modality (fMRI vs DWI)
-rest_r = '';
-if isfield(options, 'prefs') && isfield(options.prefs, 'rest') && ~isempty(options.prefs.rest)
-    rest_r = ea_prependFilename(options.prefs.rest, 'r');
+isFMRI = false;
+if isfield(options, 'prefs')
+    fmriRefs = {};
+    if isfield(options.prefs, 'rest') && ~isempty(options.prefs.rest)
+        fmriRefs{end+1} = ea_prependFilename(options.prefs.rest, 'r');
+        fmriRefs{end+1} = options.prefs.rest;
+    end
+    if isfield(options.prefs, 'rest_realigned') && ~isempty(options.prefs.rest_realigned)
+        fmriRefs{end+1} = options.prefs.rest_realigned;
+    end
+    if isfield(options.prefs, 'rest_boldref') && ~isempty(options.prefs.rest_boldref)
+        fmriRefs{end+1} = options.prefs.rest_boldref;
+    end
+    isFMRI = any(strcmp(reference, fmriRefs)) || contains(reference, 'boldref') || contains(reference, '_bold');
 end
-isFMRI = ~isempty(rest_r) && strcmp(reference, rest_r);
-isDWI  = ~isFMRI && contains(reference, 'b0');
+isDWI = ~isFMRI && contains(reference, 'b0');
 
-if isFMRI
+% Resolve BIDS fMRI prefix and boldref path
+fmriPrefix = '';
+boldrefFile = '';
+if isBIDS && isFMRI
+    if isfield(options.subj, 'activeFuncKey') && isfield(options.subj, 'preproc') && ...
+            isfield(options.subj.preproc, 'func') && ...
+            isfield(options.subj.preproc.func, options.subj.activeFuncKey)
+        fp = options.subj.preproc.func.(options.subj.activeFuncKey);
+        fmriPrefix  = fp.prefix;
+        boldrefFile = fp.boldref;
+    else
+        fmriPrefix = ea_getfmriprefix(options.subj.subjId, options.prefs.rest);
+        boldrefFile = fullfile(directory, reference);
+    end
+elseif ~isBIDS && isFMRI
+    rest_r = ea_prependFilename(options.prefs.rest, 'r');
     rest_hdmean = ea_prependFilename(options.prefs.rest, 'hdmean');
     reference = rest_hdmean;
     if ~isfile(fullfile(directory, reference))
@@ -40,7 +65,6 @@ if isBIDS
         warpedParc = fullfile(parcDir, [sesPrefix, 'space-DWI_dseg.nii']);
         checkPng   = fullfile(parcDir, [sesPrefix, 'space-DWI_dseg.png']);
     elseif isFMRI
-        fmriPrefix = resolve_fmri_prefix(options.subj.subjId, options.prefs.rest);
         warpedParc = fullfile(parcDir, [fmriPrefix, 'space-BOLD_dseg.nii']);
         checkPng   = fullfile(parcDir, [fmriPrefix, 'space-BOLD_dseg.png']);
     else
@@ -113,9 +137,9 @@ end
 
 % Step 2: Resample anchor-native parcellation -> target modality space
 if ~isfile(warpedParc) || overwrite
-    refFile = fullfile(directory, reference);
     if isBIDS && isDWI
-        [invTransform, method] = find_anchor_to_dwi_transform(directory, options, refFile);
+        refFile = fullfile(directory, reference);
+        [invTransform, method] = find_anchor_to_modality_transform(directory, options, refFile, 'DWI', ea_getdwiprefix(options.subj.subjId, refFile));
         if isempty(invTransform)
             ea_error(['Coregistration transformation between anatomical anchor and b0 not found', ...
                       ' (method: "%s"). Please run coregistration for this subject first.'], method);
@@ -125,8 +149,41 @@ if ~isfile(warpedParc) || overwrite
         else
             ea_apply_coregistration(refFile, anchorParc, warpedParc, invTransform, 'label');
         end
+        ea_mkdir(fileparts(checkPng));
+        ea_gencheckregpair(warpedParc, refFile, checkPng);
+
+    elseif isBIDS && isFMRI
+        if ~isfile(boldrefFile)
+            options = ea_ensure_fmri_coreg(options);
+        end
+        [invTransform, method] = find_anchor_to_modality_transform(directory, options, boldrefFile, 'BOLD', fmriPrefix);
+        if isempty(invTransform)
+            options = ea_ensure_fmri_coreg(options);
+            [invTransform, method] = find_anchor_to_modality_transform(directory, options, boldrefFile, 'BOLD', fmriPrefix);
+        end
+        if isempty(invTransform)
+            ea_error(['Coregistration transformation between anatomical anchor and BOLD not found', ...
+                      ' (method: "%s"). Please run coregistration for this subject first.'], method);
+        end
+
+        % Build a temporary 0.7 mm reference grid from boldref to preserve small
+        % subcortical nuclei (e.g., STN/GPi) without leaving hdmean files on disk.
+        tmpHdRef = [tempname, '_hdref.nii'];
+        cleanupTmp = onCleanup(@() ea_delete(tmpHdRef));
+        ea_reslice_nii(boldrefFile, tmpHdRef, [0.7, 0.7, 0.7], 0, 0, 1, [], [], 3);
+
+        if endsWith(invTransform, '.nii.gz')
+            ea_ants_apply_transforms(struct, anchorParc, warpedParc, 0, tmpHdRef, invTransform, 'NearestNeighbor');
+        else
+            ea_apply_coregistration(tmpHdRef, anchorParc, warpedParc, invTransform, 'label');
+        end
+        ea_mkdir(fileparts(checkPng));
+        ea_gencheckregpair(warpedParc, tmpHdRef, checkPng);
+        clear cleanupTmp
+
     else
-        % fMRI or Classic fallback
+        % Classic fallback
+        refFile = fullfile(directory, reference);
         [~, anatfname] = fileparts(options.prefs.prenii_unnormalized);
         if isFMRI
             refShort = 'rest';
@@ -168,10 +225,6 @@ if ~isfile(warpedParc) || overwrite
             else
                 transform = ea_coregimages(options, fullfile(directory, options.prefs.prenii_unnormalized), ...
                     refFile, fullfile(directory, outputPath), [], 1, [], 1);
-                if strcmp(reference, ['mean', options.prefs.rest])
-                    cellfun(@(f) movefile(f, strrep(f, 'mean', 'r')), transform);
-                    transform = strrep(transform, 'mean', 'r');
-                end
                 transform = transform{1};
             end
         else
@@ -182,38 +235,25 @@ if ~isfile(warpedParc) || overwrite
         else
             ea_apply_coregistration(refFile, anchorParc, warpedParc, transform, 'label');
         end
+        ea_mkdir(fileparts(checkPng));
+        ea_gencheckregpair(warpedParc, refFile, checkPng);
     end
-
-    ea_mkdir(fileparts(checkPng));
-    ea_gencheckregpair(warpedParc, refFile, checkPng);
 end
 
 
-function prefix = resolve_fmri_prefix(subjId, restPath)
-prefix = ['sub-', subjId, '_'];
-if ~isempty(restPath)
-    sesTok  = regexp(restPath, '(?<=_ses-)[^_/\\]+', 'match', 'once');
-    taskTok = regexp(restPath, '(?<=_task-)[^_/\\]+', 'match', 'once');
-    runTok  = regexp(restPath, '(?<=_run-)[^_/\\]+', 'match', 'once');
-    if ~isempty(sesTok),  prefix = [prefix, 'ses-', sesTok, '_']; end
-    if ~isempty(taskTok), prefix = [prefix, 'task-', taskTok, '_']; end
-    if ~isempty(runTok),  prefix = [prefix, 'run-', runTok, '_']; end
-end
-
-
-function [hit, method] = find_anchor_to_dwi_transform(directory, options, b0File)
+function [hit, method] = find_anchor_to_modality_transform(directory, options, modRefFile, targetSpace, prefix)
 hit = '';
 method = '';
-b0Mod = ea_getmodality(b0File);
+modKey = ea_getmodality(modRefFile);
 
 if isfield(options, 'subj') && isfield(options.subj, 'coreg') && ...
         isfield(options.subj.coreg, 'log') && isfile(options.subj.coreg.log.method)
     try
         j = loadjson(options.subj.coreg.log.method);
         if isfield(j, 'method')
-            if isfield(j.method, b0Mod)
-                method = j.method.(b0Mod);
-            elseif isfield(j.method, 'b0')
+            if isfield(j.method, modKey)
+                method = j.method.(modKey);
+            elseif strcmp(targetSpace, 'DWI') && isfield(j.method, 'b0')
                 method = j.method.b0;
             end
         end
@@ -228,9 +268,9 @@ suffix = method_to_suffix(method);
 if ~isempty(suffix) && isfield(options, 'subj') && isfield(options.subj, 'coreg') && ...
         isfield(options.subj.coreg, 'transform')
     invBase = '';
-    if isfield(options.subj.coreg.transform, b0Mod)
-        invBase = options.subj.coreg.transform.(b0Mod).inverseBaseName;
-    elseif isfield(options.subj.coreg.transform, 'b0')
+    if isfield(options.subj.coreg.transform, modKey)
+        invBase = options.subj.coreg.transform.(modKey).inverseBaseName;
+    elseif strcmp(targetSpace, 'DWI') && isfield(options.subj.coreg.transform, 'b0')
         invBase = options.subj.coreg.transform.b0.inverseBaseName;
     end
     if ~isempty(invBase)
@@ -249,15 +289,14 @@ end
 
 xfmDir = fullfile(directory, 'coregistration', 'transformations');
 if isfolder(xfmDir)
-    sesPrefix = ea_getdwiprefix(options.subj.subjId, b0File);
     if ~isempty(suffix)
-        d = dir(fullfile(xfmDir, [sesPrefix, 'from-anchorNative_to-DWI_desc-', suffix]));
+        d = dir(fullfile(xfmDir, [prefix, 'from-anchorNative_to-', targetSpace, '_desc-', suffix]));
         if ~isempty(d)
             hit = fullfile(d(end).folder, d(end).name);
             return;
         end
     end
-    d = dir(fullfile(xfmDir, [sesPrefix, 'from-anchorNative_to-DWI_desc-*.mat']));
+    d = dir(fullfile(xfmDir, [prefix, 'from-anchorNative_to-', targetSpace, '_desc-*.mat']));
     d = d(~endsWith({d.name}, '44.mat'));
     if ~isempty(d)
         hit = fullfile(d(end).folder, d(end).name);

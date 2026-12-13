@@ -31,6 +31,8 @@ for i=1:length(BIDSFilePath)
         if ismember(lower(modality{i}), {'b0', 'fa'}) && ...
                 isfield(parsedStruct, 'ses') && ~isempty(parsedStruct.ses)
             modality{i} = matlab.lang.makeValidName([parsedStruct.ses, '_', lower(modality{i})]);
+        elseif hasSuf && strcmpi(parsedStruct.suffix, 'boldref')
+            modality{i} = build_boldref_modality_key(BIDSFilePath{i});
         end
     catch
         % Fallback for filenames that don't strictly conform to BIDS:
@@ -43,10 +45,29 @@ for i=1:length(BIDSFilePath)
             if ~isempty(sesTok)
                 modality{i} = matlab.lang.makeValidName([sesTok, '_', lower(modality{i})]);
             end
+        elseif strcmpi(modality{i}, 'boldref')
+            modality{i} = build_boldref_modality_key(BIDSFilePath{i});
         end
     end
 end
 
 if wasChar
     modality = modality{1};
+end
+
+
+function modKey = build_boldref_modality_key(filePath)
+[~, fname] = fileparts(filePath);
+fname = regexprep(fname, '\.nii$', '');
+parts = {};
+for ent = {'ses', 'task', 'acq', 'dir', 'run'}
+    tok = regexp(fname, ['(?<=_', ent{1}, '-)[^_]+'], 'match', 'once');
+    if ~isempty(tok)
+        parts{end+1} = tok;
+    end
+end
+if isempty(parts)
+    modKey = 'boldref';
+else
+    modKey = matlab.lang.makeValidName([strjoin(parts, '_'), '_boldref']);
 end
