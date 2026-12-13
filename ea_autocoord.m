@@ -68,6 +68,30 @@ if strcmp(options.leadprod, 'dbs')
             if ismember(returnCode, {'okay', 'discard', 'empty'})
                 ea_delete(fullfile(options.subj.rawdataDir, 'unsorted'));
             end
+            if ismember(returnCode, {'discard', 'empty'})
+                rawEntries = dir(options.subj.rawdataDir);
+                rawEntries = rawEntries(~ismember({rawEntries.name}, {'.', '..', '.DS_Store'}));
+                sourceEntries = [];
+                if isfolder(options.subj.sourcedataDir)
+                    sourceEntries = dir(options.subj.sourcedataDir);
+                    sourceEntries = sourceEntries(~ismember({sourceEntries.name}, {'.', '..', '.DS_Store'}));
+                end
+                if isempty(rawEntries) && isempty(sourceEntries)
+                    ea_delete({options.subj.rawdataDir; options.subj.subjDir; options.subj.sourcedataDir});
+                    if isfield(options, 'leadfigure') && ~isempty(options.leadfigure)
+                        curUipatdir = getappdata(options.leadfigure, 'uipatdir');
+                        if iscell(curUipatdir)
+                            curUipatdir = curUipatdir(~strcmp(strip(curUipatdir, 'right', filesep), strip(options.subj.subjDir, 'right', filesep)));
+                        else
+                            curUipatdir = {};
+                        end
+                        if isempty(curUipatdir)
+                            curUipatdir = {bids.datasetDir};
+                        end
+                        setappdata(options.leadfigure, 'uipatdir', curUipatdir);
+                    end
+                end
+            end
         else
             ea_cprintf('CmdWinWarnings', 'No unsorted raw images found for "%s"!\n', options.subj.subjId);
         end
