@@ -128,8 +128,8 @@ else
     nifti_table.Include = logical(preset);
 end
 [~, nifti_table.Filename] = cellfun(@ea_niifileparts, niiFiles, 'Uni', 0);
-nifti_table.Run = repmat("-", [N_fnames,1]);
 nifti_table.Task = repmat("-", [N_fnames,1]);
+nifti_table.Run = repmat("-", [N_fnames,1]);
 
 nifti_table = orderfields(nifti_table, [5 6 1 7 8 2 3 4]);
 nifti_table = struct2table(nifti_table);
@@ -1372,21 +1372,18 @@ end
 %% misc helper functions
 function bids_fname = generate_bids_filename(subjID, session, run, task, acq, modality, phase_enc_dir)
 
-tag_names = {{'ses' session}, {'run', run}, {'task', task}, {'acq', acq}};
+tag_names = {{'ses', session}, {'task', task}, {'acq', acq}, {'dir', phase_enc_dir}, {'run', run}};
 
 bids_fname = sprintf('%s', subjID);
 
 for i = 1:numel(tag_names)
-    if ~(strcmp(tag_names{1, i}{2}, '-')) && ~(strcmp(tag_names{1, i}{2}, '')) && ~isempty(tag_names{1, i}{2})
-        bids_fname = sprintf('%s_%s-%s', bids_fname, tag_names{1, i}{1}, tag_names{1, i}{2});
+    val = tag_names{1, i}{2};
+    if ~isempty(val) && ~strcmp(val, '-') && ~strcmp(val, '')
+        bids_fname = sprintf('%s_%s-%s', bids_fname, tag_names{1, i}{1}, val);
     end
 end
 
-if ~isempty(phase_enc_dir)
-    bids_fname = [bids_fname, '_', 'dir-', phase_enc_dir, '_', modality];
-else
-    bids_fname = [bids_fname, '_', modality];
-end
+bids_fname = [bids_fname, '_', modality];
 
 end
 
