@@ -342,12 +342,18 @@ for i = 1:height(uiapp.niiFileTable.Data)
             uiapp.niiFileTable.Data.Task(i) = 'rest';
             uiapp.niiFileTable.UserData.task_set(i) = 1;
             uiapp.niiFileTable.Data.Modality(i) = 'bold';
+            if ismember(char(uiapp.niiFileTable.Data.Acquisition(i)), {'ax', 'cor', 'sag', 'iso'})
+                uiapp.niiFileTable.Data.Acquisition(i) = '-';
+            end
 
         % set task and modality for dwi image automatically when switching type to "dwi"
         elseif event.Indices(2) == 6 && event.NewData == "dwi"
             uiapp.niiFileTable.Data.Task(i) = '-';
             uiapp.niiFileTable.UserData.task_set(i) = 0;
             uiapp.niiFileTable.Data.Modality(i) = 'dwi';
+            if ismember(char(uiapp.niiFileTable.Data.Acquisition(i)), {'ax', 'cor', 'sag', 'iso'})
+                uiapp.niiFileTable.Data.Acquisition(i) = '-';
+            end
 
         % set type, session, run and task for preop anat image automatically
         elseif ismember(modality, anat_modalities)
@@ -419,8 +425,8 @@ for i = find(uiapp.niiFileTable.Data.Include)'
 
     if strcmp(modality, "CT")
         uiapp.niiFileTable.Data.Acquisition(i) = "-";
-    else
-        % Ensure MRI has a proper acq tag set
+    elseif strcmp(type, 'anat')
+        % Ensure anatomical MRI has a proper acq tag set
         if uiapp.niiFileTable.Data.Acquisition(i) == "-"
             acq = ea_checkacq(imgs{i}.p.pixdim);
             if ~ismember(acq, postop_acq_tags) && strcmp(modality, 'MRI')
@@ -551,8 +557,8 @@ for rowIdx = 1:height(table)
         end
     end
 
-    % prepopulate acq tag by resolution for preop MRIs (just anat)
-    if  ~strcmp(string(table_preallocated.Session(rowIdx)), 'postop') && ~strcmp(string(table_preallocated.Type(rowIdx)), 'func') && ~strcmp(string(table_preallocated.Type(rowIdx)), 'dwi')
+    % prepopulate acq tag by resolution for preop anatomical MRIs only
+    if strcmp(string(table_preallocated.Type(rowIdx)), 'anat') && ~strcmp(string(table_preallocated.Session(rowIdx)), 'postop')
         table_preallocated.Acquisition(rowIdx) = ea_checkacq(imgs_resolution{rowIdx});
     end
 
@@ -711,9 +717,9 @@ for i = find(uiapp.niiFileTable.Data.Include)'
 
     % generate key for .json file
     if strcmp('-', acq) || strcmp('', acq)
-        acq_mod = modality;
+        acq_mod = matlab.lang.makeValidName(modality);
     else
-        acq_mod = [acq, '_', modality];
+        acq_mod = matlab.lang.makeValidName([acq, '_', modality]);
     end
 
     % add file to sortedFiles

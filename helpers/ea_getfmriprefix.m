@@ -3,8 +3,10 @@ function [prefix, funcKey] = ea_getfmriprefix(subjId, refName, includeAcqDir)
 % Entities are emitted in BIDS order (ses -> task -> [acq -> dir ->] run)
 % regardless of their order in refName.
 %
-% By default acq/dir are omitted to keep derived names concise; pass
-% includeAcqDir = true when disambiguating colliding (ses, task, run) runs.
+% By default geometric orientation acq tags (ax/cor/sag/iso) and dir are
+% omitted to keep derived names concise, while custom semantic acq tags
+% (e.g. dbson/dbsoff) are preserved. Pass includeAcqDir = true when
+% disambiguating colliding runs.
 
 if nargin < 3 || isempty(includeAcqDir)
     includeAcqDir = false;
@@ -32,15 +34,13 @@ if nargin >= 2 && ~isempty(refName)
         prefixParts{end+1} = ['task-', taskTok];
         keyParts{end+1} = taskTok;
     end
-    if includeAcqDir
-        if ~isempty(acqTok)
-            prefixParts{end+1} = ['acq-', acqTok];
-            keyParts{end+1} = acqTok;
-        end
-        if ~isempty(dirTok)
-            prefixParts{end+1} = ['dir-', dirTok];
-            keyParts{end+1} = dirTok;
-        end
+    if ~isempty(acqTok) && (includeAcqDir || ~ismember(lower(acqTok), {'ax', 'cor', 'sag', 'iso'}))
+        prefixParts{end+1} = ['acq-', acqTok];
+        keyParts{end+1} = acqTok;
+    end
+    if includeAcqDir && ~isempty(dirTok)
+        prefixParts{end+1} = ['dir-', dirTok];
+        keyParts{end+1} = dirTok;
     end
     if ~isempty(runTok)
         prefixParts{end+1} = ['run-', runTok];
