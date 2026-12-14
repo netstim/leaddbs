@@ -453,7 +453,8 @@ for i = find(uiapp.niiFileTable.Data.Include)'
             row_idx_duplicate_filetable = find_dupl_file(uiapp.niiFileTable, i, session, type, run, task, modality);
 
             % for bold and dwi data, try to sort out duplicates automatically with direction tag
-            if strcmp(modality, 'bold') || strcmp(modality, 'dwi') && imgs{i, 1}.json_found == 1 && ~isempty(row_idx_duplicate_filetable)
+            if ismember(modality, {'bold', 'dwi'}) && imgs{i, 1}.json_found == 1 && ...
+                    isscalar(row_idx_duplicate_filetable) && imgs{row_idx_duplicate_filetable, 1}.json_found == 1
 
                 % get phase encoding for the current row
                 ped_current_row = get_phase_encoding_direction(imgs{i, 1}.json_sidecar);
@@ -471,7 +472,9 @@ for i = find(uiapp.niiFileTable.Data.Include)'
                 % for others, just set the filename with >><< to warn the user
             else
                 fname = ['>> ', fname, ' <<'];  % change filename to indicate duplicate
-                targetNode.Children(row_idx_duplicate_previewtree).Text = fname;  % set the other duplicate to this filename as well
+                for dIdx = row_idx_duplicate_previewtree
+                    targetNode.Children(dIdx).Text = fname;  % set the other duplicate to this filename as well
+                end
             end
         end
 
@@ -592,22 +595,36 @@ end
 function ok_button_function(uiapp, table_options, dataset_folder, subjID, postop_modalities, postop_acq_tags)
 
 % sanity checks first
-% if preop is empty
-nopostop_set = 0;   % we will use this to detect if no postop as been set, because in this case the user may proceed
-if isempty(uiapp.previewtree_preop_anat.Children)
+if ~any(uiapp.niiFileTable.Data.Include)
+    uialert(uiapp.UIFigure, 'No files included. Please select at least one image.', 'Invalid file selection');
+    return
+end
+
+existingPreopAnatDir = fullfile(dataset_folder, 'rawdata', subjID, 'ses-preop', 'anat');
+existingPostopAnatDir = fullfile(dataset_folder, 'rawdata', subjID, 'ses-postop', 'anat');
+hasExistingPreopAnat = isfolder(existingPreopAnatDir) && ~isempty(ea_regexpdir(existingPreopAnatDir, '.*\.nii(\.gz)?$', 0));
+hasExistingPostopAnat = isfolder(existingPostopAnatDir) && ~isempty(ea_regexpdir(existingPostopAnatDir, '.*\.nii(\.gz)?$', 0));
+
+% if preop is empty (neither selected now nor already present in rawdata)
+nopostop_set = 0;   % we will use this to detect if no postop has been set, because in this case the user may proceed
+if isempty(uiapp.previewtree_preop_anat.Children) && ~hasExistingPreopAnat
     uialert(uiapp.UIFigure, 'No preop files included. Please select at least one preop image.', 'Invalid file selection');
     return
 
-    % if postop is empty, only give out warning
+    % if postop is empty in current import
 elseif isempty(uiapp.previewtree_postop_anat.Children)
-    s = uiconfirm(uiapp.UIFigure, 'No postop anatomical files included. Do you still want to proceed?', 'Confirm missing postop files', ...
-        'Options', {'Yes', 'No'}, 'Icon', 'warning');
+    if hasExistingPostopAnat
+        nopostop_set = 1;
+    else
+        s = uiconfirm(uiapp.UIFigure, 'No postop anatomical files included. Do you still want to proceed?', 'Confirm missing postop files', ...
+            'Options', {'Yes', 'No'}, 'Icon', 'warning');
 
-    switch s
-        case 'No'
-            return
-        case 'Yes'
-            nopostop_set = 1;
+        switch s
+            case 'No'
+                return
+            case 'Yes'
+                nopostop_set = 1;
+        end
     end
 end
 
