@@ -72,7 +72,9 @@ if exist('directory','var') && ~isempty(directory)
     if ~exist('options', 'var') || ~isstruct(options)
         options = struct();
     end
-    if ~isfield(options, 'subj') || ~isfield(options.subj, 'subjDir')
+    if ~isfield(options, 'subj') || ~isfield(options.subj, 'subjDir') || ...
+            ~isfield(options.subj, 'connectomics') || ~isfield(options.subj, 'preproc') || ...
+            ~isfield(options.subj.preproc, 'func')
         try
             options = ea_getptopts(directory, options);
         catch
@@ -112,23 +114,8 @@ if exist('directory','var') && ~isempty(directory)
         end
     end
 
-    % fMRI - parcellations:
+    % fMRI (BIDS first, then classic fallback):
     if checkfmri
-        % check if rest_tc or BIDS *_desc-fmri_tc.mat are present:
-        if ischar(selectedparc) || isstring(selectedparc)
-            parcConnDir = fullfile(directory, 'connectomics', char(selectedparc));
-            hasTc = isfile(fullfile(parcConnDir, 'rest_tc.mat')) || ...
-                ~isempty(dir(fullfile(parcConnDir, '*_desc-fmri_tc.mat')));
-        else
-            hasTc = false;
-        end
-        if hasTc
-            modlist{cnt}='Patient''s fMRI time courses';
-            type(cnt)=2;
-            cnt=cnt+1;
-        end
-
-        % fMRI - raw files (BIDS first, then classic fallback):
         validFuncKeys = {};
         if isfield(options, 'subj') && isfield(options.subj, 'preproc') && ...
                 isfield(options.subj.preproc, 'func') && isstruct(options.subj.preproc.func)

@@ -120,9 +120,9 @@ vomc=get(handles.voxmodality,'String');
 if isempty(mmc)
    cv_disabletime(handles);
 else
-    mmc = mmc{get(handles.matmodality,'Value')};
-    vmc = vmc{get(handles.vatmodality,'Value')};
-    vomc = vomc{get(handles.voxmodality,'Value')};
+    if iscell(mmc),  mmc  = mmc{get(handles.matmodality,'Value')};  end
+    if iscell(vmc),  vmc  = vmc{get(handles.vatmodality,'Value')};  end
+    if iscell(vomc), vomc = vomc{get(handles.voxmodality,'Value')}; end
     if ~strcmp(mmc, 'Patient''s fMRI') && ~startsWith(mmc, 'Patient''s fMRI - ') && ...
        ~strcmp(vmc, 'Patient''s fMRI') && ~startsWith(vmc, 'Patient''s fMRI - ') && ...
        isempty(regexp(vomc, '(_fMRI|_desc-fmri)$', 'once')) % no timeseries selected.
@@ -544,6 +544,9 @@ if ~isempty(labelsare)
     if get(handles.voxmodality,'Value')>length(get(handles.voxmodality,'String'))
         set(handles.voxmodality,'Value',length(get(handles.voxmodality,'String')));
     end
+else
+    set(handles.voxmodality, 'String', {''});
+    set(handles.voxmodality, 'Value', 1);
 end
 
 
