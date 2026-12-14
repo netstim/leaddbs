@@ -226,9 +226,11 @@ options.d3.expdf=0;
 
 try
     options.reconmethod = handles.reconmethod.String{handles.reconmethod.Value};
+catch
+    options.reconmethod = '';
 end
 
-if handles.SEEGCheckBox.Value
+if isfield(handles, 'SEEGCheckBox') && handles.SEEGCheckBox.Value
     options.seeg = 1;
 else
     options.seeg = 0;
