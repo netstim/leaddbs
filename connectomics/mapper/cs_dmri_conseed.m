@@ -33,15 +33,10 @@ switch cmd
     case 'seed'
         cs_dmri_conseed_map(connBaseFolder,connName,sfile,cmd,space,options)
     case {'matrix', 'pmatrix'}
+        useNativeSeed = options.prefs.lcm.struc.patienttracts.nativeseed;
         for s=1:length(sfile)
             if strcmp(connBaseFolder, 'Patient''s fiber tracts')
-                if isfile(fullfile(options.uivatdirs{s}, connName))
-                    cfile = fullfile(options.uivatdirs{s}, connName);
-                elseif strcmp(connName, options.prefs.FTR_normalized)
-                    cfile = fullfile(options.uivatdirs{s}, 'connectomes', 'dMRI', 'wFTR.mat');
-                else
-                    cfile = '';
-                end
+                [cfile, ~] = ea_resolve_patient_ftr(options.uivatdirs{s}, connName, useNativeSeed, options.prefs);
                 if ~isempty(cfile) && isfile(cfile)
                     [fibers,fidx]=ea_loadfibertracts(cfile);
                     redotree=1;

@@ -1,5 +1,9 @@
 function ea_savefibertracts(outputFTR,fibers,idx,voxmm,mat,vals)
 
+if size(fibers, 2) == 3 && ~isempty(idx) && sum(idx) == size(fibers, 1)
+    fibers = [fibers, repelem((1:numel(idx))', idx(:))];
+end
+
 ftr.fourindex=1;
 ftr.ea_fibformat='1.1';
 ftr.fibers=fibers;

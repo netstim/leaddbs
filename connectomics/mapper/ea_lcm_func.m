@@ -41,14 +41,15 @@ for run=1:chunk:length(sfile)
         end
     end
 
-    if regexp(options.lcm.func.connectome, '^Patient''s fMRI - ', 'once')
+    if strcmp(options.lcm.func.connectome, 'Patient''s fMRI') || ...
+            startsWith(options.lcm.func.connectome, 'Patient''s fMRI - ')
         % native space nifti file
-        options.root=[options.uivatdirs{1}];
-        [options.root,options.patientname]=fileparts(options.root);
-        options.root=[options.root,filesep];
-        restfname = options.lcm.func.connectome(length('Patient''s fMRI - ')+1:end);
-        seed_tc=cs_fmri_conseed_nifti([options.uivatdirs{1},filesep,restfname,'.nii'],tsfile,options);
-        [pth,fname,ext]=fileparts(tsfile{1});
+        subjDir = options.uivatdirs{1};
+        [options.root, options.patientname] = fileparts(strip(subjDir, 'right', filesep));
+        options.root = [options.root, filesep];
+        [restPath, ~, ~, ~, patOpts] = ea_resolve_patient_fmri(subjDir, options.lcm.func.connectome, options);
+        seed_tc = cs_fmri_conseed_nifti(restPath, tsfile, patOpts);
+        [pth,fname,~]=fileparts(tsfile{1});
         save(fullfile(pth,[fname,'.mat']),'seed_tc');
     else
         cname=options.lcm.func.connectome;
