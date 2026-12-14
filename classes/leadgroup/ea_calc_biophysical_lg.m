@@ -147,14 +147,13 @@ for pt=selection
         % Convis part:
         directory = [options.root, options.patientname, filesep];
         if ischar(selectedConn) && ~ismember(selectedConn, {'Do not calculate connectivity stats', ''})
-            switch selectedConn 
-                case 'Patient''s fMRI time courses'
-                    ea_error('Group statistics for fMRI are not yet supported. Sorry, check back later!');
-                    pV=spm_vol([ea_space(options,'labeling'),selectedParc,'.nii']);
-                    pX=spm_read_vols(pV);
-                    ea_cvshowvatfmri(resultfig,pX,directory,filesare,handles,pV,selectedParc,selectedConn,options);
-                case 'Patient''s fiber tracts'
-                    ea_cvshowvatdmri(resultfig,directory,{selectedConn,'gs'},selectedParc,options);
+            if strcmp(selectedConn, 'Patient''s fMRI time courses')
+                ea_error('Group statistics for fMRI are not yet supported. Sorry, check back later!');
+                pV=spm_vol([ea_space(options,'labeling'),selectedParc,'.nii']);
+                pX=spm_read_vols(pV);
+                ea_cvshowvatfmri(resultfig,pX,directory,filesare,handles,pV,selectedParc,selectedConn,options);
+            elseif startsWith(selectedConn, 'Patient''s fiber tracts')
+                ea_cvshowvatdmri(resultfig,directory,{selectedConn,'gs'},selectedParc,options);
             end
         elseif isstruct(selectedConn)
             ea_cvshowvatdmri(resultfig,directory,{selectedConn,'gs'},selectedParc,options);

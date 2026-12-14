@@ -21,17 +21,10 @@ end
 % fibers filename
 if isstruct(vatmodality)
     fibersfile=vatmodality;
+elseif startsWith(vatmodality, 'Patient''s fiber tracts')
+    fibersfile = ea_resolve_patient_ftr(directory, vatmodality, 0, options.prefs);
 else
-    switch vatmodality
-        case 'Patient''s fiber tracts'
-            if isfile(fullfile(directory, options.prefs.FTR_normalized))
-                fibersfile = fullfile(directory, options.prefs.FTR_normalized);
-            else
-                fibersfile = fullfile(directory, 'connectomes', 'dMRI', options.prefs.FTR_normalized);
-            end
-        otherwise
-            fibersfile=[ea_getconnectomebase('dmri'),vatmodality,filesep,'data.mat'];
-    end
+    fibersfile = [ea_getconnectomebase('dmri'), vatmodality, filesep, 'data.mat'];
 end
 
 subPrefix = ['sub-', options.subj.subjId];
