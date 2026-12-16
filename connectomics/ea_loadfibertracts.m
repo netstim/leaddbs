@@ -17,6 +17,10 @@ end
 fibers = fibinfo.fibers;
 idx = fibinfo.idx;
 
+if size(fibers, 2) == 3 && ~isempty(idx) && sum(idx) == size(fibers, 1)
+    fibers = [fibers, repelem((1:numel(idx))', idx(:))];
+end
+
 if isfield(fibinfo,'vals')
     vals=fibinfo.vals;
 else

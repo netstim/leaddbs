@@ -6,24 +6,18 @@ function ea_perform_ft_proxy(options)
 
 eval([options.lc.struc.ft.method,'(options)']); % triggers the fibertracking function and passes the options struct to it.
 
-% BIDS: Save method log in connectomics/log/
-directory=[options.root,options.patientname,filesep];
+% BIDS: Save method log in connectomics/log/ as JSON
+directory = [options.root, options.patientname, filesep];
 logDir = fullfile(directory, 'connectomics', 'log');
-if ~exist(logDir, 'dir')
+if ~isfolder(logDir)
     mkdir(logDir);
 end
 
-try load(fullfile(logDir, 'ea_ftmethod_applied.mat')); end
-if exist('ft_method_applied','var')
-    try
-        ft_method_applied{end+1}=options.lc.struc.ft.method;
-    catch
-        clear ft_method_applied
-        ft_method_applied{1}=options.lc.struc.ft.method;
-    end
+if isfield(options, 'subj') && isfield(options.subj, 'subjId') && ~isempty(options.subj.subjId)
+    subjId = options.subj.subjId;
 else
-    ft_method_applied{1}=options.lc.struc.ft.method;
+    subjId = regexprep(options.patientname, '^sub-', '');
 end
-ft_method_applied=options.lc.struc.ft.method;
-
-save(fullfile(logDir, 'ea_ftmethod_applied.mat'),'ft_method_applied');
+ftLogFile = fullfile(logDir, ['sub-', subjId, '_desc-ftmethod.json']);
+ftLog = struct('method', options.lc.struc.ft.method);
+savejson('', ftLog, ftLogFile);

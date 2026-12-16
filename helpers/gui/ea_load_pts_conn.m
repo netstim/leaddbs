@@ -53,11 +53,9 @@ for i = 1:length(uipatdir)
                 warning('No NIfTI files found in: %s', patdir);
             end
             
-            % Create derivatives folder structure
+            % Create subject derivatives folder (modality subfolders are created on demand)
             derivDir = fullfile(BIDSRoot, 'derivatives', 'leaddbs', ['sub-', subjId]);
-            ea_mkdir(fullfile(derivDir, 'preprocessing', 'dwi'));
-            ea_mkdir(fullfile(derivDir, 'preprocessing', 'func'));
-            ea_mkdir(fullfile(derivDir, 'connectomics'));
+            ea_mkdir(derivDir);
             
             % Create participants.tsv if it doesn't exist (required for BIDSFetcher)
             participantsFile = fullfile(BIDSRoot, 'participants.tsv');
@@ -98,11 +96,9 @@ for i = 1:length(uipatdir)
         BIDSRoot = regexp(patdir, ['.*(?=\',filesep,'(derivatives|derivatives\',filesep,'leaddbs|rawdata|sourcedata))'], 'match', 'once');
         [~, subjDirName] = fileparts(patdir);
         subjId = regexprep(subjDirName, '^sub-', '');
-        % Create derivatives folder structure
+        % Create subject derivatives folder (modality subfolders are created on demand)
         derivDir = fullfile(BIDSRoot, 'derivatives', 'leaddbs', ['sub-', subjId]);
-        ea_mkdir(fullfile(derivDir, 'preprocessing', 'dwi'));
-        ea_mkdir(fullfile(derivDir, 'preprocessing', 'func'));
-        ea_mkdir(fullfile(derivDir, 'connectomics'));
+        ea_mkdir(derivDir);
         fprintf('BIDS-compliant data detected: %s\n', derivDir);
         uipatdir{i} = derivDir;
     end

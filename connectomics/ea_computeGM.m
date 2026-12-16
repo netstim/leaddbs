@@ -40,16 +40,46 @@ end
 
 
 if options.lc.graph.struc_func_sim
-    load([expfolder,'DTI_CM.mat']);
-    Y=DTI_CM;
+    dwiCmFiles = [dir(fullfile(expfolder, '*_desc-dwi_CM.mat')); dir(fullfile(expfolder, 'DTI_CM.mat'))];
     for mode = find(fs==1)
         load([expfolder,finas{mode},'_CM.mat']);
         X=fMRI_CM;
 
+        % Pair with same-session DWI CM if available, else first available DWI CM
+        fmriSes = regexp(finas{mode}, '(?<=_ses-)[^_]+', 'match', 'once');
+        dwiPath = '';
+        dwiSes = '';
+        if ~isempty(fmriSes) && ~isempty(dwiCmFiles)
+            matchIdx = find(contains({dwiCmFiles.name}, ['_ses-', fmriSes, '_']), 1);
+            if ~isempty(matchIdx)
+                dwiPath = fullfile(dwiCmFiles(matchIdx).folder, dwiCmFiles(matchIdx).name);
+                dwiSes = fmriSes;
+            end
+        end
+        if isempty(dwiPath) && ~isempty(dwiCmFiles)
+            dwiPath = fullfile(dwiCmFiles(1).folder, dwiCmFiles(1).name);
+            dwiSes = regexp(dwiCmFiles(1).name, '(?<=_ses-)[^_]+', 'match', 'once');
+        end
+        if isempty(dwiPath)
+            continue;
+        end
+        S = load(dwiPath, 'DTI_CM');
+        Y = S.DTI_CM;
+
         disp('Calculating structure-function similarity ...')
         C=ea_sfs(X,Y);
 
-        ea_export_cmeasure(C,'sfs',['DTI_',finas{mode}],options);
+        if startsWith(finas{mode}, 'sub-')
+            sfsPrefix = regexprep(finas{mode}, '(_desc-fmri|_fMRI)$', '');
+            if ~isempty(dwiSes) && ~strcmp(dwiSes, fmriSes)
+                sfsBase = [sfsPrefix, '_desc-', dwiSes, 'Dwi'];
+            else
+                sfsBase = [sfsPrefix, '_desc-dwi'];
+            end
+            ea_export_cmeasure(C,'sfs',sfsBase,options);
+        else
+            ea_export_cmeasure(C,'sfs',['DTI_',finas{mode}],options);
+        end
         disp('Done.');
     end
 end
@@ -170,12 +200,18 @@ if ~exist(expfolder,'dir')
     mkdir(expfolder);
 end
 
-V.fname=[expfolder,exstr,'_',mode,'.nii'];
+if startsWith(mode, 'sub-')
+    outBase = [mode, '_', exstr];
+else
+    outBase = [exstr, '_', mode];
+end
+
+V.fname=[expfolder,outBase,'.nii'];
 V.dt(1) = 64;
 spm_write_vol(V,Y);
 
 % also write out .MAT file with values:
-save([expfolder,exstr,'_',mode,'.mat'],'C');
+save([expfolder,outBase,'.mat'],'C');
 
 
 function D=distance_inv(A_)

@@ -18,39 +18,7 @@ if ~exist([options.root,options.patientname,filesep,options.prefs.b0],'file')
     end
 
     % export B0
-    if ~exist([options.root,options.patientname,filesep,options.prefs.b0],'file')
-        ea_exportb0(options);
-    else
-        % BIDS FIX: Check and correct b0 header even if file exists
-        % This fixes issues with DWI data that have incorrect qform/sform origins
-        b0Path = [options.root,options.patientname,filesep,options.prefs.b0];
-        try
-            V = spm_vol(b0Path);
-            origin_vox = [-V.mat(1,4)/V.mat(1,1), -V.mat(2,4)/V.mat(6), -V.mat(3,4)/V.mat(11)];
-            center_vox = V.dim / 2;
-            
-            % If origin is more than 20% off from center, correct it
-            if abs(origin_vox(3) - center_vox(3)) > 0.2 * center_vox(3)
-                fprintf('\nCorrecting existing b0 header origin (was at voxel [%.1f, %.1f, %.1f], center is [%.1f, %.1f, %.1f])...\n', ...
-                    origin_vox(1), origin_vox(2), origin_vox(3), center_vox(1), center_vox(2), center_vox(3));
-                
-                % Read the image
-                img_data = spm_read_vols(V);
-                
-                % Create new header with corrected origin (centered)
-                V_new = V;
-                V_new.mat(1,4) = -V.mat(1,1) * center_vox(1);
-                V_new.mat(2,4) = -V.mat(6) * center_vox(2);
-                V_new.mat(3,4) = -V.mat(11) * center_vox(3);
-                
-                % Write with corrected header
-                spm_write_vol(V_new, img_data);
-                fprintf('Existing b0 header corrected successfully.\n\n');
-            end
-        catch ME
-            warning('Failed to check/correct existing b0 header: %s', ME.message);
-        end
-    end
+    ea_exportb0(options);
 
     % export FA
     if ~exist([options.root,options.patientname,filesep,options.prefs.fa],'file')
@@ -58,6 +26,49 @@ if ~exist([options.root,options.patientname,filesep,options.prefs.b0],'file')
     end
 else
     disp('B0 found, no need to rebuild.');
+end
+
+% BIDS: If anchorNative exists and B0->anchor transform is missing for this
+% session (e.g. DWI added after initial anatomical coregistration),
+% incrementally coregister this session's B0.
+if contains(directory, ['derivatives', filesep, 'leaddbs']) && ...
+        isfile(fullfile(directory, options.prefs.b0))
+    b0Mod = ea_getmodality(options.prefs.b0);
+    anatFile = fullfile(directory, options.prefs.prenii_unnormalized);
+    if isfile(anatFile) && isfield(options, 'subj') && isfield(options.subj, 'coreg') && ...
+            isfield(options.subj.coreg, 'transform') && ...
+            isfield(options.subj.coreg.transform, b0Mod)
+        xfmDir = fullfile(directory, 'coregistration', 'transformations');
+        invBase = options.subj.coreg.transform.(b0Mod).inverseBaseName;
+        hasB0Xfm = ~isempty(dir([invBase, '*.mat']));
+        if ~hasB0Xfm && isfolder(xfmDir) && strcmpi(b0Mod, 'preop_b0')
+            legacyInv = regexprep(invBase, '_ses-[^_]+(?=_from-)', '');
+            hasB0Xfm = ~isempty(dir([legacyInv, '*.mat']));
+        end
+        if ~hasB0Xfm
+            fprintf('B0->anchor coregistration not found (%s). Running incremental B0 coregistration...\n', b0Mod);
+            b0Opts = options;
+            b0Opts.overwriteapproved = 0; % keep approved anatomical registrations untouched
+            % Restrict to the current DWI session only
+            sesTok = regexp(options.prefs.b0, '(?<=_ses-)[^_]+', 'match', 'once');
+            if isempty(sesTok)
+                sesKey = 'default';
+            else
+                sesKey = matlab.lang.makeValidName(sesTok);
+            end
+            if isfield(b0Opts.subj.preproc, 'dwi') && isfield(b0Opts.subj.preproc.dwi, sesKey)
+                otherSes = setdiff(fieldnames(b0Opts.subj.preproc.dwi), {sesKey});
+                for k = 1:numel(otherSes)
+                    b0Opts.subj.preproc.dwi = rmfield(b0Opts.subj.preproc.dwi, otherSes{k});
+                    if isfield(b0Opts.subj.coreg, 'dwi') && isfield(b0Opts.subj.coreg.dwi, otherSes{k})
+                        b0Opts.subj.coreg.dwi = rmfield(b0Opts.subj.coreg.dwi, otherSes{k});
+                    end
+                end
+            end
+            ea_coregpreopmr(b0Opts);
+            options = ea_ensure_fa_and_fa2anat(b0Opts);
+        end
+    end
 end
 
 % restore dti

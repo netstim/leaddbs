@@ -120,12 +120,12 @@ vomc=get(handles.voxmodality,'String');
 if isempty(mmc)
    cv_disabletime(handles);
 else
-    mmc = mmc{get(handles.matmodality,'Value')};
-    vmc = vmc{get(handles.vatmodality,'Value')};
-    vomc = vomc{get(handles.voxmodality,'Value')};
-    if isempty(regexp(mmc, '^Patient''s fMRI - ', 'once')) && ...
-       isempty(regexp(vmc, '^Patient''s fMRI - ', 'once')) && ...
-       isempty(regexp(vomc, '_fMRI$', 'once')) % no timeseries selected.
+    if iscell(mmc),  mmc  = mmc{get(handles.matmodality,'Value')};  end
+    if iscell(vmc),  vmc  = vmc{get(handles.vatmodality,'Value')};  end
+    if iscell(vomc), vomc = vomc{get(handles.voxmodality,'Value')}; end
+    if ~strcmp(mmc, 'Patient''s fMRI') && ~startsWith(mmc, 'Patient''s fMRI - ') && ...
+       ~strcmp(vmc, 'Patient''s fMRI') && ~startsWith(vmc, 'Patient''s fMRI - ') && ...
+       isempty(regexp(vomc, '(_fMRI|_desc-fmri)$', 'once')) % no timeseries selected.
 
        cv_disabletime(handles);
     else
@@ -229,7 +229,13 @@ function ea_cvshowvoxresults(resultfig,directory,filesare,handles,pV,selectedpar
 
 mo_ds=get(handles.voxmodality,'String');
 mo_d=mo_ds{get(handles.voxmodality,'Value')};
-gV=spm_vol([directory,'connectomics',filesep,selectedparc,filesep,'graph',filesep,filesare{get(handles.voxmetric,'Value')},mo_d,'.nii']);
+graphDir = fullfile(directory, 'connectomics', selectedparc, 'graph');
+metricKey = strip(filesare{get(handles.voxmetric,'Value')}, '_');
+gPath = fullfile(graphDir, [mo_d, '_', metricKey, '.nii']);
+if ~isfile(gPath)
+    gPath = fullfile(graphDir, [metricKey, '_', mo_d, '.nii']);
+end
+gV = spm_vol(gPath);
 gX=spm_read_vols(gV);
 thresh=get(handles.voxthresh,'String');
 if strcmp(thresh,'auto')
@@ -250,17 +256,16 @@ function ea_cvshowseedbasedresults(resultfig,directory,pV,pX,selectedparc,handle
 % determine if CM/TC or fiberset is selected
 matmodality=get(handles.matmodality,'String');
 matmodality=matmodality{get(handles.matmodality,'Value')};
-if regexp(matmodality, '^Patient''s fMRI - ')
+if strcmp(matmodality, 'Patient''s fMRI') || startsWith(matmodality, 'Patient''s fMRI - ')
     ea_deletePL(resultfig,'PL','mat');
     ea_cvshowmatresultsCMTC(resultfig,directory,pV,pX,handles,options);
 else % use fiberset
 
     % fibers filename
-    switch matmodality
-        case 'Patient''s fiber tracts'
-            fibersfile=[directory,'connectomes',filesep,'dMRI',filesep,options.prefs.FTR_normalized];
-        otherwise
-            fibersfile=[ea_getconnectomebase('dmri'),matmodality,filesep,'data.mat'];
+    if startsWith(matmodality, 'Patient''s fiber tracts')
+        fibersfile = ea_resolve_patient_ftr(directory, matmodality, 0, options.prefs);
+    else
+        fibersfile = [ea_getconnectomebase('dmri'), matmodality, filesep, 'data.mat'];
     end
 
     % seed filename
@@ -293,10 +298,23 @@ function ea_cvshowmatresultsCMTC(resultfig,directory,pV,pX,handles,options)
 pX = round(pX);
 mods = get(handles.matmodality,'String');
 mod = mods{get(handles.matmodality,'Value')};
-rest_CM = [strrep(mod, 'Patient''s fMRI - ', ''), '_fMRI_CM'];
 parcs = get(handles.labelpopup,'String');
 parc = parcs{get(handles.labelpopup,'Value')};
-CM=load([directory,'connectomics',filesep,parc,filesep,rest_CM]);
+parcDir = fullfile(directory, 'connectomics', parc);
+[restPath, funcKey, ~, ~, patOpts] = ea_resolve_patient_fmri(directory, mod, options);
+cmPath = '';
+if ~isempty(funcKey) && isfield(patOpts, 'subj') && isfield(patOpts.subj, 'subjId')
+    fmriPrefix = ea_getfmriprefix(patOpts.subj.subjId, restPath);
+    cand = fullfile(parcDir, [fmriPrefix, 'desc-fmri_CM.mat']);
+    if isfile(cand)
+        cmPath = cand;
+    end
+end
+if isempty(cmPath)
+    rest_CM = [strrep(mod, 'Patient''s fMRI - ', ''), '_fMRI_CM.mat'];
+    cmPath = fullfile(parcDir, rest_CM);
+end
+CM = load(cmPath);
 fn=fieldnames(CM);
 CM=eval(['CM.',fn{1},';']);
 
@@ -472,17 +490,21 @@ function [filesare,labelsare,mods]=ea_initvoxellevel(handles,pdirectory)
 
 %% init voxel level controls:
 % Metric:
-filesare{1}='';
-if exist([pdirectory,'graph'],'file')
-    testits={'deg_','eig_','eff_','sfs_'};
-    labelits={'degree centrality','eigenvector centrality','nodal efficiency','structure function similarity'};
-    cnt=1;
-    for ti=1:length(testits)
-        tdir=dir([pdirectory,'graph',filesep,testits{ti},'*.nii']);
+filesare = {''};
+labelsare = {};
+mods = {''};
+graphDir = fullfile(pdirectory, 'graph');
+if isfolder(graphDir)
+    testits = {'deg', 'eig', 'eff', 'sfs'};
+    labelits = {'degree centrality', 'eigenvector centrality', 'nodal efficiency', 'structure function similarity'};
+    cnt = 1;
+    for ti = 1:length(testits)
+        tdir = [dir(fullfile(graphDir, ['*_', testits{ti}, '.nii'])); ...
+                dir(fullfile(graphDir, [testits{ti}, '_*.nii']))];
         if ~isempty(tdir)
-            filesare{cnt}=testits{ti}; % present filetypes
-            labelsare{cnt}=labelits{ti}; % present labelnames
-            cnt=cnt+1;
+            filesare{cnt} = testits{ti}; % present filetypes
+            labelsare{cnt} = labelits{ti}; % present labelnames
+            cnt = cnt + 1;
         end
     end
 
@@ -500,22 +522,31 @@ else
 end
 
 % Modality:
-if exist('filesare','var')
-    selectedmetric=get(handles.voxmetric,'Value');
-    selectedprefix=filesare{selectedmetric}; % deg_, eig_, eff_ or sfs_
+if ~isempty(labelsare)
+    selectedmetric = get(handles.voxmetric,'Value');
+    selectedKey = filesare{selectedmetric}; % deg, eig, eff or sfs
 
-    fis=dir([pdirectory,'graph',filesep,selectedprefix,'*.nii']);
-    cnt=1;
-    mods{1}='';
-    for fi=1:length(fis)
-        mods{cnt}=fis(fi).name(5:end);
-        [~,mods{cnt}]=fileparts(mods{cnt}); % remove .nii extension
-        cnt=cnt+1;
+    fis = [dir(fullfile(graphDir, ['*_', selectedKey, '.nii'])); ...
+           dir(fullfile(graphDir, [selectedKey, '_*.nii']))];
+    cnt = 1;
+    for fi = 1:length(fis)
+        [~, nm] = fileparts(fis(fi).name);
+        if endsWith(nm, ['_', selectedKey])
+            mods{cnt} = nm(1:end-length(selectedKey)-1);
+        elseif startsWith(nm, [selectedKey, '_'])
+            mods{cnt} = nm(length(selectedKey)+2:end);
+        else
+            mods{cnt} = nm;
+        end
+        cnt = cnt + 1;
     end
     set(handles.voxmodality,'String',mods);
     if get(handles.voxmodality,'Value')>length(get(handles.voxmodality,'String'))
         set(handles.voxmodality,'Value',length(get(handles.voxmodality,'String')));
     end
+else
+    set(handles.voxmodality, 'String', {''});
+    set(handles.voxmodality, 'Value', 1);
 end
 
 

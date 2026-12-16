@@ -56,8 +56,13 @@ ea_prepare_hardi(options,redo)
 directory=[options.root,options.patientname,filesep];
 
 % 'new segment' options.prefs.prenii_unnormalized
-if ~exist([directory,'trackingmask.nii'],'file') || redo
-    ea_gentrackingmask(options,0)
+if isfield(options.prefs, 'trackingmask') && ~isempty(options.prefs.trackingmask)
+    maskPath = fullfile(directory, options.prefs.trackingmask);
+else
+    maskPath = fullfile(directory, 'trackingmask.nii');
+end
+if ~isfile(maskPath) || redo
+    maskPath = ea_gentrackingmask(options, 0);
 end
 
 
@@ -65,7 +70,7 @@ end
 matlabbatch{1}.dtijobs.tracking.GTtrack.fname.filenameHARDI = {[directory,options.prefs.HARDI]};
 matlabbatch{1}.dtijobs.tracking.GTtrack.newfile.out.dir = {directory};
 matlabbatch{1}.dtijobs.tracking.GTtrack.newfile.out.fname = 'lowFTR.mat';
-matlabbatch{1}.dtijobs.tracking.GTtrack.trackingarea.masknii.filenameMASKnii = {[directory,'trackingmask.nii']};
+matlabbatch{1}.dtijobs.tracking.GTtrack.trackingarea.masknii.filenameMASKnii = {maskPath};
 matlabbatch{1}.dtijobs.tracking.GTtrack.trackingarea.masknii.thresholdMask = 0.5;
 matlabbatch{1}.dtijobs.tracking.GTtrack.parameters = 1;
 matlabbatch{1}.dtijobs.tracking.GTtrack.para_weight.custom_para_weight = para_weight;

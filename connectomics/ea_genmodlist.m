@@ -69,31 +69,83 @@ if checkdmri_mt
 end
 % patientspecific part
 if exist('directory','var') && ~isempty(directory)
+    if ~exist('options', 'var') || ~isstruct(options)
+        options = struct();
+    end
+    if ~isfield(options, 'subj') || ~isfield(options.subj, 'subjDir') || ...
+            ~isfield(options.subj, 'connectomics') || ~isfield(options.subj, 'preproc') || ...
+            ~isfield(options.subj.preproc, 'func')
+        try
+            options = ea_getptopts(directory, options);
+        catch
+        end
+    end
+    if ~isfield(options, 'prefs')
+        options.prefs = ea_prefs;
+    end
+
     % check if pat-specific fibertracts are present:
     if checkdmri
-        if isfile(fullfile(directory, 'connectomes', 'dMRI', options.prefs.FTR_normalized))
-            modlist{cnt}='Patient''s fiber tracts';
-            type(cnt)=1;
-            cnt=cnt+1;
+        validDwiSess = {};
+        if isfield(options, 'subj') && isfield(options.subj, 'connectomics') && ...
+                isfield(options.subj.connectomics, 'dwi') && isstruct(options.subj.connectomics.dwi)
+            dwiSess = fieldnames(options.subj.connectomics.dwi);
+            for ds = 1:numel(dwiSess)
+                if isfile(options.subj.connectomics.dwi.(dwiSess{ds}).ftrNorm)
+                    validDwiSess{end+1} = dwiSess{ds};
+                end
+            end
+        end
+        if numel(validDwiSess) == 1
+            modlist{cnt} = 'Patient''s fiber tracts';
+            type(cnt) = 1;
+            cnt = cnt + 1;
+        elseif numel(validDwiSess) > 1
+            for ds = 1:numel(validDwiSess)
+                modlist{cnt} = ['Patient''s fiber tracts - ', validDwiSess{ds}];
+                type(cnt) = 1;
+                cnt = cnt + 1;
+            end
+        elseif isfile(fullfile(directory, options.prefs.FTR_normalized)) || ...
+                isfile(fullfile(directory, 'connectomes', 'dMRI', options.prefs.FTR_normalized))
+            modlist{cnt} = 'Patient''s fiber tracts';
+            type(cnt) = 1;
+            cnt = cnt + 1;
         end
     end
 
-    % fMRI - parcellations:
+    % fMRI (BIDS first, then classic fallback):
     if checkfmri
-        % check if rest_tc are present:
-        if isfile(fullfile(directory, 'connectomics', selectedparc, 'rest_tc.mat'))
-            modlist{cnt}='Patient''s fMRI time courses';
-            type(cnt)=2;
-            cnt=cnt+1;
+        validFuncKeys = {};
+        if isfield(options, 'subj') && isfield(options.subj, 'preproc') && ...
+                isfield(options.subj.preproc, 'func') && isstruct(options.subj.preproc.func)
+            fKeys = fieldnames(options.subj.preproc.func);
+            for fk = 1:numel(fKeys)
+                fn = options.subj.preproc.func.(fKeys{fk});
+                if (isfield(fn, 'bold') && isfile(fn.bold)) || ...
+                        (isfield(fn, 'rawBold') && isfile(fn.rawBold))
+                    validFuncKeys{end+1} = fKeys{fk};
+                end
+            end
         end
-
-        % fMRI - raw files:
-        ffis=dir(fullfile(directory, options.prefs.rest_searchstring));
-        for ff=1:length(ffis)
-            [~, restfname] = fileparts(ffis(ff).name);
-            modlist{cnt} = ['Patient''s fMRI - ', restfname];
-            type(cnt)=2;
-            cnt=cnt+1;
+        if numel(validFuncKeys) == 1
+            modlist{cnt} = 'Patient''s fMRI';
+            type(cnt) = 2;
+            cnt = cnt + 1;
+        elseif numel(validFuncKeys) > 1
+            for fk = 1:numel(validFuncKeys)
+                modlist{cnt} = ['Patient''s fMRI - ', validFuncKeys{fk}];
+                type(cnt) = 2;
+                cnt = cnt + 1;
+            end
+        elseif isfield(options.prefs, 'rest_searchstring')
+            ffis=dir(fullfile(directory, options.prefs.rest_searchstring));
+            for ff=1:length(ffis)
+                [~, restfname] = fileparts(ffis(ff).name);
+                modlist{cnt} = ['Patient''s fMRI - ', restfname];
+                type(cnt)=2;
+                cnt=cnt+1;
+            end
         end
     end
     

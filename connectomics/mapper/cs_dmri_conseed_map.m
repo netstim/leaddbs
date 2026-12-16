@@ -18,13 +18,9 @@ for s=1:length(sfile)
     end
 
     if strcmp(connBaseFolder, 'Patient''s fiber tracts')
-        if useNativeSeed
-            cfile=[options.uivatdirs{s},filesep,connName];
-        else
-            cfile=[options.uivatdirs{s},filesep,'connectomes',filesep,'dMRI',filesep,connName];
-        end
+        [cfile, patConnLabel] = ea_resolve_patient_ftr(options.uivatdirs{s}, connName, useNativeSeed, options.prefs);
 
-        if exist(cfile, 'file')
+        if ~isempty(cfile) && isfile(cfile)
             [fibers,fidx,voxmm,mat]=ea_loadfibertracts(cfile);
             if strcmp(voxmm, 'vox')
                 if isempty(mat)
@@ -164,7 +160,11 @@ for s=1:length(sfile)
             map.img(utopaint)=c;
         end
 
-        connLabel = ea_getConnLabel(connName);
+        if strcmp(connBaseFolder, 'Patient''s fiber tracts')
+            connLabel = patConnLabel;
+        else
+            connLabel = ea_getConnLabel(connName);
+        end
         if ~isBIDSFileName(sfile{s})
             [outputfolder, fname] = fileparts(sfile{s});
             mapFile = fullfile(outputfolder, [fname, '_conn-', connLabel, '_strucmap.nii']);

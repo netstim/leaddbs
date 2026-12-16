@@ -128,10 +128,10 @@ else
     nifti_table.Include = logical(preset);
 end
 [~, nifti_table.Filename] = cellfun(@ea_niifileparts, niiFiles, 'Uni', 0);
-nifti_table.Run = repmat("-", [N_fnames,1]);
 nifti_table.Task = repmat("-", [N_fnames,1]);
+nifti_table.Run = repmat("-", [N_fnames,1]);
 
-nifti_table = orderfields(nifti_table, [5 6 1 7 8 2 3 4]);
+nifti_table = orderfields(nifti_table, {'Include', 'Filename', 'Type', 'Session', 'Task', 'Acquisition', 'Run', 'Modality'});
 nifti_table = struct2table(nifti_table);
 
 try
@@ -301,6 +301,16 @@ uiapp.previewtree_postop_dwi.Children.delete;     % delete children
 uiapp.previewtree_preop_func.Children.delete;     % delete children
 uiapp.previewtree_postop_func.Children.delete;    % delete children
 
+% Remove any dynamically added custom session nodes before rebuilding preview tree
+if ~isempty(uiapp.previewtree_subj.Children)
+    for cIdx = numel(uiapp.previewtree_subj.Children):-1:1
+        cNode = uiapp.previewtree_subj.Children(cIdx);
+        if ischar(cNode.Tag) && startsWith(cNode.Tag, 'custom_ses_')
+            delete(cNode);
+        end
+    end
+end
+
 % go through all of the items and automatically set columns based on others
 for i = 1:height(uiapp.niiFileTable.Data)
     modality = char(uiapp.niiFileTable.Data.Modality(i));
@@ -311,33 +321,41 @@ for i = 1:height(uiapp.niiFileTable.Data)
             continue;
         end
 
+        editedCol = uiapp.niiFileTable.Data.Properties.VariableNames{event.Indices(2)};
+
         % set modality for anat image automatically when switching session to "preop"
-        if event.Indices(2) == 3 && event.NewData == "preop" && uiapp.niiFileTable.Data.Type(i) == "anat" && strcmp(modality, 'MRI')
+        if strcmp(editedCol, 'Session') && event.NewData == "preop" && uiapp.niiFileTable.Data.Type(i) == "anat" && strcmp(modality, 'MRI')
             uiapp.niiFileTable.Data.Modality(i) = 'T1w';
             uialert(uiapp.UIFigure, 'Modality falls back to ''T1w'' by default when session changed to ''preop''. Please update the modality accordingly!', '');
 
         % set modality for anat image automatically when switching session to "postop"
-        elseif event.Indices(2) == 3 && event.NewData == "postop" && uiapp.niiFileTable.Data.Type(i) == "anat" && ~strcmp(modality, 'CT')
+        elseif strcmp(editedCol, 'Session') && event.NewData == "postop" && uiapp.niiFileTable.Data.Type(i) == "anat" && ~strcmp(modality, 'CT')
             uiapp.niiFileTable.Data.Modality(i) = 'MRI';
 
         % set task and modality for anat image automatically when switching type to "anat"
-        elseif event.Indices(2) == 6 && event.NewData == "anat"
+        elseif strcmp(editedCol, 'Type') && event.NewData == "anat"
             uiapp.niiFileTable.Data.Task(i) = '-';
             uiapp.niiFileTable.UserData.task_set(i) = 0;
             uialert(uiapp.UIFigure, 'Modality falls back to ''T1w'' by default when type changed to ''anat''. Please update the modality accordingly!', '');
             uiapp.niiFileTable.Data.Modality(i) = 'T1w';
 
         % set task and modality for func image automatically when switching type to "func"
-        elseif event.Indices(2) == 6 && event.NewData == "func"
+        elseif strcmp(editedCol, 'Type') && event.NewData == "func"
             uiapp.niiFileTable.Data.Task(i) = 'rest';
             uiapp.niiFileTable.UserData.task_set(i) = 1;
             uiapp.niiFileTable.Data.Modality(i) = 'bold';
+            if ismember(char(uiapp.niiFileTable.Data.Acquisition(i)), {'ax', 'cor', 'sag', 'iso'})
+                uiapp.niiFileTable.Data.Acquisition(i) = '-';
+            end
 
         % set task and modality for dwi image automatically when switching type to "dwi"
-        elseif event.Indices(2) == 6 && event.NewData == "dwi"
+        elseif strcmp(editedCol, 'Type') && event.NewData == "dwi"
             uiapp.niiFileTable.Data.Task(i) = '-';
             uiapp.niiFileTable.UserData.task_set(i) = 0;
             uiapp.niiFileTable.Data.Modality(i) = 'dwi';
+            if ismember(char(uiapp.niiFileTable.Data.Acquisition(i)), {'ax', 'cor', 'sag', 'iso'})
+                uiapp.niiFileTable.Data.Acquisition(i) = '-';
+            end
 
         % set type, session, run and task for preop anat image automatically
         elseif ismember(modality, anat_modalities)
@@ -409,8 +427,8 @@ for i = find(uiapp.niiFileTable.Data.Include)'
 
     if strcmp(modality, "CT")
         uiapp.niiFileTable.Data.Acquisition(i) = "-";
-    else
-        % Ensure MRI has a proper acq tag set
+    elseif strcmp(type, 'anat')
+        % Ensure anatomical MRI has a proper acq tag set
         if uiapp.niiFileTable.Data.Acquisition(i) == "-"
             acq = ea_checkacq(imgs{i}.p.pixdim);
             if ~ismember(acq, postop_acq_tags) && strcmp(modality, 'MRI')
@@ -425,17 +443,18 @@ for i = find(uiapp.niiFileTable.Data.Include)'
     if ~ismember('-', {session, type, modality})  % check whether everything has been properly defined befor updating uitree
 
         fname = generate_bids_filename(subjID, session, run, task, acq, modality, []);
-        ui_field = ['previewtree_' session '_' type];
+        targetNode = get_or_create_preview_node(uiapp, session, type);
 
         % now check if there are duplicate filenames in the tree
-        if ~isempty(uiapp.(ui_field).Children) && any(ismember(fname, {uiapp.(ui_field).Children.Text}))
+        if ~isempty(targetNode.Children) && any(ismember(fname, {targetNode.Children.Text}))
 
             % if duplicate file names have been found, also update the already present filename
-            row_idx_duplicate_previewtree = find(cellfun(@(c) ischar(c) && strcmp(c, fname), {uiapp.(ui_field).Children.Text}));    % find the row of the other duplicate in the previewtree
+            row_idx_duplicate_previewtree = find(cellfun(@(c) ischar(c) && strcmp(c, fname), {targetNode.Children.Text}));    % find the row of the other duplicate in the previewtree
             row_idx_duplicate_filetable = find_dupl_file(uiapp.niiFileTable, i, session, type, run, task, modality);
 
             % for bold and dwi data, try to sort out duplicates automatically with direction tag
-            if strcmp(modality, 'bold') || strcmp(modality, 'dwi') && imgs{i, 1}.json_found == 1 && ~isempty(row_idx_duplicate_filetable)
+            if ismember(modality, {'bold', 'dwi'}) && imgs{i, 1}.json_found == 1 && ...
+                    isscalar(row_idx_duplicate_filetable) && imgs{row_idx_duplicate_filetable, 1}.json_found == 1
 
                 % get phase encoding for the current row
                 ped_current_row = get_phase_encoding_direction(imgs{i, 1}.json_sidecar);
@@ -443,22 +462,24 @@ for i = find(uiapp.niiFileTable.Data.Include)'
 
                 if ~strcmp(ped_current_row, '') && ~strcmp(ped_dupl_row, '') && ~strcmp(ped_current_row, ped_dupl_row)   % if encoding directions have been found
                     fname = generate_bids_filename(subjID, session, run, task, acq, modality, ped_current_row);
-                    uiapp.(ui_field).Children(row_idx_duplicate_previewtree).Text = generate_bids_filename(subjID, session, run, task, acq, modality, ped_dupl_row);
+                    targetNode.Children(row_idx_duplicate_previewtree).Text = generate_bids_filename(subjID, session, run, task, acq, modality, ped_dupl_row);
                     uiapp.niiFileTable.UserData.fnames(row_idx_duplicate_filetable) = generate_bids_filename(subjID, session, run, task, acq, modality, ped_dupl_row);
                 else
                     fname = ['>> ', fname, ' <<'];  % change filename to indicate duplicate
-                    uiapp.(ui_field).Children(row_idx_duplicate_previewtree).Text = fname;  % set the other duplicate to this filename as well
+                    targetNode.Children(row_idx_duplicate_previewtree).Text = fname;  % set the other duplicate to this filename as well
                     uiapp.niiFileTable.UserData.fnames(row_idx_duplicate_filetable) = fname;
                 end
                 % for others, just set the filename with >><< to warn the user
             else
                 fname = ['>> ', fname, ' <<'];  % change filename to indicate duplicate
-                uiapp.(ui_field).Children(row_idx_duplicate_previewtree).Text = fname;  % set the other duplicate to this filename as well
+                for dIdx = row_idx_duplicate_previewtree
+                    targetNode.Children(dIdx).Text = fname;  % set the other duplicate to this filename as well
+                end
             end
         end
 
         uiapp.niiFileTable.UserData.fnames(i) = fname;
-        uitreenode(uiapp.(ui_field), 'Text', fname);    % set the filename of the current row
+        uitreenode(targetNode, 'Text', fname);    % set the filename of the current row
     end
 
 end
@@ -541,8 +562,8 @@ for rowIdx = 1:height(table)
         end
     end
 
-    % prepopulate acq tag by resolution for preop MRIs (just anat)
-    if  ~strcmp(string(table_preallocated.Session(rowIdx)), 'postop') && ~strcmp(string(table_preallocated.Type(rowIdx)), 'func') && ~strcmp(string(table_preallocated.Type(rowIdx)), 'dwi')
+    % prepopulate acq tag by resolution for preop anatomical MRIs only
+    if strcmp(string(table_preallocated.Type(rowIdx)), 'anat') && ~strcmp(string(table_preallocated.Session(rowIdx)), 'postop')
         table_preallocated.Acquisition(rowIdx) = ea_checkacq(imgs_resolution{rowIdx});
     end
 
@@ -574,35 +595,47 @@ end
 function ok_button_function(uiapp, table_options, dataset_folder, subjID, postop_modalities, postop_acq_tags)
 
 % sanity checks first
-% if preop is empty
-nopostop_set = 0;   % we will use this to detect if no postop as been set, because in this case the user may proceed
-if isempty(uiapp.previewtree_preop_anat.Children)
+if ~any(uiapp.niiFileTable.Data.Include)
+    uialert(uiapp.UIFigure, 'No files included. Please select at least one image.', 'Invalid file selection');
+    return
+end
+
+existingPreopAnatDir = fullfile(dataset_folder, 'rawdata', subjID, 'ses-preop', 'anat');
+existingPostopAnatDir = fullfile(dataset_folder, 'rawdata', subjID, 'ses-postop', 'anat');
+hasExistingPreopAnat = isfolder(existingPreopAnatDir) && ~isempty(ea_regexpdir(existingPreopAnatDir, '.*\.nii(\.gz)?$', 0));
+hasExistingPostopAnat = isfolder(existingPostopAnatDir) && ~isempty(ea_regexpdir(existingPostopAnatDir, '.*\.nii(\.gz)?$', 0));
+
+% if preop is empty (neither selected now nor already present in rawdata)
+nopostop_set = 0;   % we will use this to detect if no postop has been set, because in this case the user may proceed
+if isempty(uiapp.previewtree_preop_anat.Children) && ~hasExistingPreopAnat
     uialert(uiapp.UIFigure, 'No preop files included. Please select at least one preop image.', 'Invalid file selection');
     return
 
-    % if postop is empty, only give out warning
+    % if postop is empty in current import
 elseif isempty(uiapp.previewtree_postop_anat.Children)
-    s = uiconfirm(uiapp.UIFigure, 'No postop anatomical files included. Do you still want to proceed?', 'Confirm missing postop files', ...
-        'Options', {'Yes', 'No'}, 'Icon', 'warning');
+    if hasExistingPostopAnat
+        nopostop_set = 1;
+    else
+        s = uiconfirm(uiapp.UIFigure, 'No postop anatomical files included. Do you still want to proceed?', 'Confirm missing postop files', ...
+            'Options', {'Yes', 'No'}, 'Icon', 'warning');
 
-    switch s
-        case 'No'
-            return
-        case 'Yes'
-            nopostop_set = 1;
+        switch s
+            case 'No'
+                return
+            case 'Yes'
+                nopostop_set = 1;
+        end
     end
 end
 
 % if multiple files for same session/modality/type are detected
 duplicates_found = 0;
-N_sessions = length(table_options.Session);
-N_types = length(table_options.Type);
-
-for s = 1:N_sessions
-    for t = 1:N_types
-        uifield = ['previewtree_', table_options.Session{s}, '_', table_options.Type{t}];
-        if ~isa(uiapp.(uifield).Children, 'matlab.graphics.GraphicsPlaceholder')
-            if contains([uiapp.(uifield).Children.Text], '>>')
+sesNodes = uiapp.previewtree_subj.Children;
+for s = 1:numel(sesNodes)
+    typeNodes = sesNodes(s).Children;
+    for t = 1:numel(typeNodes)
+        if ~isempty(typeNodes(t).Children) && ~isa(typeNodes(t).Children, 'matlab.graphics.GraphicsPlaceholder')
+            if any(contains({typeNodes(t).Children.Text}, '>>'))
                 duplicates_found = 1;
             end
         end
@@ -676,7 +709,7 @@ if ~(nopostop_set == 1) && postop_mri_found == 1
     end
 end
 
-sortedFiles = cell2struct(cell(1,N_sessions), table_options.Session, N_sessions);
+sortedFiles = struct();
 
 for i = find(uiapp.niiFileTable.Data.Include)'
 
@@ -703,16 +736,20 @@ for i = find(uiapp.niiFileTable.Data.Include)'
 
     % generate key for .json file
     if strcmp('-', acq) || strcmp('', acq)
-        acq_mod = modality;
+        acq_mod = matlab.lang.makeValidName(modality);
     else
-        acq_mod = [acq, '_', modality];
+        acq_mod = matlab.lang.makeValidName([acq, '_', modality]);
     end
 
     % add file to sortedFiles
-    if ~isfield(sortedFiles.(session), type) || ~isfield(sortedFiles.(session).(type), acq_mod) % if no other filename exists for this combination
-        sortedFiles.(session).(type).(acq_mod) = {fname}; % set output struct
+    sesField = matlab.lang.makeValidName(session);
+    if ~isfield(sortedFiles, sesField)
+        sortedFiles.(sesField) = struct();
+    end
+    if ~isfield(sortedFiles.(sesField), type) || ~isfield(sortedFiles.(sesField).(type), acq_mod) % if no other filename exists for this combination
+        sortedFiles.(sesField).(type).(acq_mod) = {fname}; % set output struct
     else % otherwise, append
-        sortedFiles.(session).(type).(acq_mod){end+1} = fname;
+        sortedFiles.(sesField).(type).(acq_mod){end+1} = fname;
     end
 
 end
@@ -724,11 +761,11 @@ catch ME
     ea_cprintf('CmdWinWarnings', 'Could not generate raw images JSON (non-critical):\n%s\n', ME.message);
 end
 
-% Mirror legacy migration behaviour: if a DWI was imported, populate
+% Mirror legacy migration behaviour: if any DWI was imported, populate
 % derivatives/leaddbs/<sub>/preprocessing/dwi/ from rawdata so the BIDS
 % sidecars (.bval/.bvec) are co-located with the DWI in both stages.
-rawDwiDir = fullfile(dataset_folder, 'rawdata', subjID, 'ses-preop', 'dwi');
-if isfolder(rawDwiDir) && ~isempty(dir(fullfile(rawDwiDir, '*_dwi.nii*')))
+rawSubjDir = fullfile(dataset_folder, 'rawdata', subjID);
+if isfolder(rawSubjDir) && ~isempty(dir(fullfile(rawSubjDir, '**', '*_dwi.nii*')))
     dtiOptions.root = [fullfile(dataset_folder, 'derivatives', 'leaddbs'), filesep];
     dtiOptions.patientname = subjID;
     dtiOptions.prefs = struct();
@@ -1360,21 +1397,18 @@ end
 %% misc helper functions
 function bids_fname = generate_bids_filename(subjID, session, run, task, acq, modality, phase_enc_dir)
 
-tag_names = {{'ses' session}, {'run', run}, {'task', task}, {'acq', acq}};
+tag_names = {{'ses', session}, {'task', task}, {'acq', acq}, {'dir', phase_enc_dir}, {'run', run}};
 
 bids_fname = sprintf('%s', subjID);
 
 for i = 1:numel(tag_names)
-    if ~(strcmp(tag_names{1, i}{2}, '-')) && ~(strcmp(tag_names{1, i}{2}, '')) && ~isempty(tag_names{1, i}{2})
-        bids_fname = sprintf('%s_%s-%s', bids_fname, tag_names{1, i}{1}, tag_names{1, i}{2});
+    val = tag_names{1, i}{2};
+    if ~isempty(val) && ~strcmp(val, '-') && ~strcmp(val, '')
+        bids_fname = sprintf('%s_%s-%s', bids_fname, tag_names{1, i}{1}, val);
     end
 end
 
-if ~isempty(phase_enc_dir)
-    bids_fname = [bids_fname, '_', 'dir-', phase_enc_dir, '_', modality];
-else
-    bids_fname = [bids_fname, '_', modality];
-end
+bids_fname = [bids_fname, '_', modality];
 
 end
 
@@ -1414,4 +1448,41 @@ for i = 1:height(niitable.Data)
         dupl_row = i;
     end
 end
+end
+
+
+function node = get_or_create_preview_node(uiapp, session, type)
+ui_field = ['previewtree_', session, '_', type];
+if isprop(uiapp, ui_field)
+    node = uiapp.(ui_field);
+    return;
+end
+
+sesTag = ['custom_ses_', session];
+sesNode = [];
+if ~isempty(uiapp.previewtree_subj.Children)
+    for k = 1:numel(uiapp.previewtree_subj.Children)
+        if strcmp(uiapp.previewtree_subj.Children(k).Tag, sesTag)
+            sesNode = uiapp.previewtree_subj.Children(k);
+            break;
+        end
+    end
+end
+if isempty(sesNode)
+    sesNode = uitreenode(uiapp.previewtree_subj, 'Text', ['ses-', session], 'Tag', sesTag);
+end
+
+node = [];
+if ~isempty(sesNode.Children)
+    for k = 1:numel(sesNode.Children)
+        if strcmp(sesNode.Children(k).Text, type)
+            node = sesNode.Children(k);
+            break;
+        end
+    end
+end
+if isempty(node)
+    node = uitreenode(sesNode, 'Text', type);
+end
+expand(uiapp.previewtree_subj, 'all');
 end

@@ -26,14 +26,17 @@ if ismember('coreg', type)
         postop = struct;
     end
 
-    if isempty(fieldnames(preop)) && isempty(fieldnames(postop))
+    hasDwiCoreg = isfield(options.subj.coreg, 'dwi') && isstruct(options.subj.coreg.dwi) && ...
+        ~isempty(fieldnames(options.subj.coreg.dwi));
+    hasFuncCoreg = isfield(options.subj.coreg, 'func') && isstruct(options.subj.coreg.func) && ...
+        ~isempty(fieldnames(options.subj.coreg.func));
+
+    if isempty(fieldnames(preop)) && isempty(fieldnames(postop)) && ~hasDwiCoreg && ~hasFuncCoreg
         ea_cprintf('CmdWinWarnings', 'No coregistration performed, checkcoreg shipped!\n');
         return;
     end
 
-    % Pair each coregistered image with its checkreg figure by modality
-    % name (not by position, which breaks as soon as one struct has an
-    % entry, e.g. b0 or fa, that the other one lacks).
+    % Pair each coregistered image with its checkreg figure by modality name
     sessions = {'preop', preop; 'postop', postop};
     for s = 1:size(sessions, 1)
         session = sessions{s, 1};
@@ -51,6 +54,41 @@ if ismember('coreg', type)
             end
             if isfile(coregImage)
                 ea_gencheckregpair(coregImage, anchorImage, figures.(modalities{m}));
+            end
+        end
+    end
+
+    % Generate checkreg figures for all DWI sessions (b0 and fa)
+    if hasDwiCoreg && isfield(options.subj.coreg.checkreg, 'dwi')
+        dwiSessions = fieldnames(options.subj.coreg.dwi);
+        for s = 1:numel(dwiSessions)
+            sesKey = dwiSessions{s};
+            if ~isfield(options.subj.coreg.checkreg.dwi, sesKey)
+                continue;
+            end
+            dwiImgs = options.subj.coreg.dwi.(sesKey);
+            dwiFigs = options.subj.coreg.checkreg.dwi.(sesKey);
+            for fld = {'b0', 'fa'}
+                key = fld{1};
+                if isfield(dwiImgs, key) && isfield(dwiFigs, key) && isfile(dwiImgs.(key))
+                    ea_gencheckregpair(dwiImgs.(key), anchorImage, dwiFigs.(key));
+                end
+            end
+        end
+    end
+
+    % Generate checkreg figures for all fMRI runs (boldref)
+    if hasFuncCoreg && isfield(options.subj.coreg.checkreg, 'func')
+        funcKeys = fieldnames(options.subj.coreg.func);
+        for f = 1:numel(funcKeys)
+            fKey = funcKeys{f};
+            if ~isfield(options.subj.coreg.checkreg.func, fKey)
+                continue;
+            end
+            funcImgs = options.subj.coreg.func.(fKey);
+            funcFigs = options.subj.coreg.checkreg.func.(fKey);
+            if isfield(funcImgs, 'boldref') && isfield(funcFigs, 'boldref') && isfile(funcImgs.boldref)
+                ea_gencheckregpair(funcImgs.boldref, anchorImage, funcFigs.boldref);
             end
         end
     end

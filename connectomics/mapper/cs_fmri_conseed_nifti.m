@@ -1,108 +1,193 @@
 function seed_tc=cs_fmri_conseed_nifti(restfile,seedfile,options)
 
-directory=[fileparts(restfile),filesep];
-options=ea_getptopts(directory,options);
-options=ea_assignpretra(options);
-
-[~,restfname]=fileparts(restfile);
-[~,anatfname]=fileparts(options.prefs.prenii_unnormalized);
-
-options.prefs.rest=[restfname,'.nii'];
-
-if ~exist([directory,'sr',restfname,'.nii'],'file') ...
-        || ~exist([directory,'r',restfname,'_c1',anatfname,'.nii'],'file') % preproecessing needs to be performed
-    disp('No preprocessed fMRI-images found, processing...');
-    options.overwriteapproved = 0;
-    ea_preprocess_fmri(options);
-    disp('Done preprocessing fMRI data.');
+restDir = fileparts(restfile);
+[parentDir, restSubDir] = fileparts(restDir);
+[grandParentDir, preprocSubDir] = fileparts(parentDir);
+if strcmp(restSubDir, 'func') && strcmp(preprocSubDir, 'preprocessing')
+    directory = [grandParentDir, filesep];
+else
+    directory = [restDir, filesep];
 end
+
+options = ea_getptopts(directory, options);
+[~, restfname] = fileparts(restfile);
+restfname = regexprep(restfname, '\.nii$', '');
+
+% Match BIDS fMRI run if present
+funcKey = '';
+if isfield(options, 'subj') && isfield(options.subj, 'preproc') && ...
+        isfield(options.subj.preproc, 'func') && isstruct(options.subj.preproc.func)
+    fKeys = fieldnames(options.subj.preproc.func);
+    for fk = 1:numel(fKeys)
+        fn = options.subj.preproc.func.(fKeys{fk});
+        candNames = {};
+        if isfield(fn, 'bold') && ~isempty(fn.bold)
+            [~, bn] = fileparts(fn.bold);
+            candNames{end+1} = regexprep(bn, '\.nii$', '');
+        end
+        if isfield(fn, 'rawBold') && ~isempty(fn.rawBold)
+            [~, rn] = fileparts(fn.rawBold);
+            candNames{end+1} = regexprep(rn, '\.nii$', '');
+        end
+        if any(strcmp(candNames, restfname))
+            funcKey = fKeys{fk};
+            break;
+        end
+    end
+end
+isBIDS = ~isempty(funcKey);
 
 %% set some initial parameters here:
-usesmooth=1;
-if usesmooth
-    spfx='sr';
+usesmooth = 1;
+
+if isBIDS
+    options = ea_setfmrisession(options, funcKey);
+    fp = options.subj.preproc.func.(funcKey);
+    anchorPath = options.subj.coreg.anat.preop.(options.subj.AnchorModality);
+
+    if ~isfile(fp.smoothed) || ~isfile(fp.gmMask) || ~isfile(fp.wmMask) || ~isfile(fp.csfMask) || ~isfile(fp.rp)
+        disp('No preprocessed fMRI-images found, processing...');
+        options.overwriteapproved = 0;
+        ea_preprocess_fmri(options);
+        disp('Done preprocessing fMRI data.');
+    end
+
+    if usesmooth
+        restVolPath = fp.smoothed;
+    else
+        restVolPath = fp.realigned;
+    end
+    c1 = ea_load_nii(fp.gmMask);
+    c2 = ea_load_nii(fp.wmMask);
+    c3 = ea_load_nii(fp.csfMask);
+    brainmaskImg = (c1.img + c2.img + c3.img) > 0.5;
 else
-    spfx='r';
-end
+    options = ea_assignpretra(options);
+    [~, anatfname] = fileparts(options.prefs.prenii_unnormalized);
+    options.prefs.rest = [restfname, '.nii'];
 
-%% Generate brain mask in fMRI space ('meanrest.nii')
-if ~exist([directory,'mean',restfname,'_mask.nii'], 'file')
-    copyfile([ea_getearoot,'templates',filesep,'spacedefinitions',filesep,'222.nii.gz'],...
-        [directory,'temp.nii.gz']);
-    gunzip([directory,'temp.nii.gz']);
-    ea_delete([directory,'temp.nii.gz']);
-
-    % Warp mask from MNI space to patient T1 space
-    ea_apply_normalization_tofile(ea_getptopts(directory),...
-        {[directory,'temp.nii']},...
-        {[directory,'temp.nii']}, 1, 0);
-
-    % Check coregistration method
-    coregmethodsused = load([directory,'ea_coregmrmethod_applied.mat']);
-    coregPrefix = ['r',restfname,'_',anatfname];
-    if isfield(coregmethodsused, coregPrefix) && ~isempty(coregmethodsused.(coregPrefix))
-        % Disable Hybrid coregistration
-        coregmethod = strrep(coregmethodsused.(coregPrefix), 'Hybrid SPM & ', '');
-        fprintf(['For this pair of coregistrations, the user specifically approved the ',coregmethod,' method.\n',...
-            'Will overwrite the current global options and try to use this transform.\n']);
-    else
-        coregmethod = 'SPM'; % fallback to SPM coregistration
+    if ~exist([directory,'sr',restfname,'.nii'],'file') ...
+            || ~exist([directory,'r',restfname,'_c1',anatfname,'.nii'],'file') % preproecessing needs to be performed
+        disp('No preprocessed fMRI-images found, processing...');
+        options.overwriteapproved = 0;
+        ea_preprocess_fmri(options);
+        disp('Done preprocessing fMRI data.');
     end
-    options.coregmr.method = coregmethod;
 
-    % Check if the corresponding transform already exists
-    xfm = [anatfname, '2r', restfname, '_', lower(coregmethod), '\d*\.(mat|h5)$'];
-    transform = ea_regexpdir(directory, xfm, 0);
-
-    if numel(transform) == 0
-        warning('Transformation not found! Running coregistration now!');
-        transform = ea_coregimages(options,[directory,options.prefs.prenii_unnormalized],...
-            [directory,'mean',restfname,'.nii'],...
-            [directory,'r',restfname,'_',options.prefs.prenii_unnormalized],...
-            [],1,[],1);
-        % Fix transformation names, replace 'mean' by 'r' for fMRI
-        cellfun(@(f) movefile(f, strrep(f, 'mean', 'r')), transform);
-        transform = strrep(transform, 'mean', 'r');
-        transform = transform{1}; % Forward transformation
+    if usesmooth
+        spfx = 'sr';
     else
-        if numel(transform) > 1
-            warning(['Multiple transformations of the same type found! ' ...
-                'Will use the last one:\n%s'], transform{end});
+        spfx = 'r';
+    end
+    restVolPath = [directory, spfx, restfname, '.nii'];
+
+    %% Generate brain mask in fMRI space ('meanrest.nii')
+    if ~exist([directory,'mean',restfname,'_mask.nii'], 'file')
+        copyfile([ea_getearoot,'templates',filesep,'spacedefinitions',filesep,'222.nii.gz'],...
+            [directory,'temp.nii.gz']);
+        gunzip([directory,'temp.nii.gz']);
+        ea_delete([directory,'temp.nii.gz']);
+
+        % Warp mask from MNI space to patient T1 space
+        ea_apply_normalization_tofile(ea_getptopts(directory),...
+            {[directory,'temp.nii']},...
+            {[directory,'temp.nii']}, 1, 0);
+
+        % Check coregistration method
+        coregmethodsused = load([directory,'ea_coregmrmethod_applied.mat']);
+        coregPrefix = ['r',restfname,'_',anatfname];
+        if isfield(coregmethodsused, coregPrefix) && ~isempty(coregmethodsused.(coregPrefix))
+            % Disable Hybrid coregistration
+            coregmethod = strrep(coregmethodsused.(coregPrefix), 'Hybrid SPM & ', '');
+            fprintf(['For this pair of coregistrations, the user specifically approved the ',coregmethod,' method.\n',...
+                'Will overwrite the current global options and try to use this transform.\n']);
+        else
+            coregmethod = 'SPM'; % fallback to SPM coregistration
         end
-        transform = transform{end};
+        options.coregmr.method = coregmethod;
+
+        % Check if the corresponding transform already exists
+        xfm = [anatfname, '2r', restfname, '_', lower(coregmethod), '\d*\.(mat|h5)$'];
+        transform = ea_regexpdir(directory, xfm, 0);
+
+        if numel(transform) == 0
+            warning('Transformation not found! Running coregistration now!');
+            transform = ea_coregimages(options,[directory,options.prefs.prenii_unnormalized],...
+                [directory,'mean',restfname,'.nii'],...
+                [directory,'r',restfname,'_',options.prefs.prenii_unnormalized],...
+                [],1,[],1);
+            % Fix transformation names, replace 'mean' by 'r' for fMRI
+            cellfun(@(f) movefile(f, strrep(f, 'mean', 'r')), transform);
+            transform = strrep(transform, 'mean', 'r');
+            transform = transform{1}; % Forward transformation
+        else
+            if numel(transform) > 1
+                warning(['Multiple transformations of the same type found! ' ...
+                    'Will use the last one:\n%s'], transform{end});
+            end
+            transform = transform{end};
+        end
+
+        % Transform mask from patient T1 space to fMRI space ('meanrest.nii')
+        ea_apply_coregistration([directory,'mean',restfname,'.nii'],...
+            [directory,'temp.nii'],...
+            [directory,'mean',restfname,'_mask.nii'],...
+            transform,'nn');
+        ea_delete([directory,'temp.nii']);
     end
 
-    % Transform mask from patient T1 space to fMRI space ('meanrest.nii')
-    ea_apply_coregistration([directory,'mean',restfname,'.nii'],...
-        [directory,'temp.nii'],...
-        [directory,'mean',restfname,'_mask.nii'],...
-        transform,'nn');
-    ea_delete([directory,'temp.nii']);
+    brainmask = ea_load_nii([directory,'mean',restfname,'_mask.nii']);
+    brainmaskImg = brainmask.img;
 end
 
 %% Extract timecourses of complete volume for signal regression
-brainmask = ea_load_nii([directory,'mean',restfname,'_mask.nii']);
-rest = ea_load_nii([directory,spfx,restfname,'.nii']);
+rest = ea_load_nii(restVolPath);
 signallength = size(rest.img,4);
 interpol_tc = nan(numel(rest.img(:,:,:,1)),size(rest.img,4));
 for tmpt = 1:signallength
     thisvol = rest.img(:,:,:,tmpt);
-    thisvol = thisvol .* brainmask.img; % Mask out voxels outside the brain
+    thisvol = thisvol .* brainmaskImg; % Mask out voxels outside the brain
     interpol_tc(:,tmpt) = thisvol(:);
 end
 
-trPath = fullfile(directory, 'prefs', 'TR.mat');
-if ~isfile(trPath)
-    trPath = fullfile(directory, 'TR.mat');
+TR = [];
+jsonCandidates = { ...
+    fullfile(directory, 'preprocessing', 'func', [restfname, '.json']), ...
+    fullfile(directory, [restfname, '.json'])};
+for jc = 1:numel(jsonCandidates)
+    if isfile(jsonCandidates{jc})
+        try
+            jmeta = loadjson(jsonCandidates{jc});
+            if isfield(jmeta, 'RepetitionTime') && isnumeric(jmeta.RepetitionTime) && jmeta.RepetitionTime > 0
+                TR = double(jmeta.RepetitionTime);
+                break;
+            end
+        catch
+        end
+    end
 end
-load(trPath);
+if isempty(TR)
+    trPath = fullfile(directory, 'prefs', 'TR.mat');
+    if ~isfile(trPath)
+        trPath = fullfile(directory, 'TR.mat');
+    end
+    if isfile(trPath)
+        load(trPath, 'TR');
+    elseif isfield(options, 'lc') && isfield(options.lc, 'func') && isfield(options.lc.func, 'prefs')
+        TR = options.lc.func.prefs.TR;
+    else
+        TR = 2;
+    end
+end
 
 %% Data corrections steps
 disp('Calculating C2 and CSF-signals for signal regression...');
 
 % regression steps
-c2=ea_load_nii([directory,'r',restfname,'_c2',options.prefs.prenii_unnormalized]);
-c3=ea_load_nii([directory,'r',restfname,'_c3',options.prefs.prenii_unnormalized]);
+if ~isBIDS
+    c2 = ea_load_nii([directory,'r',restfname,'_c2',options.prefs.prenii_unnormalized]);
+    c3 = ea_load_nii([directory,'r',restfname,'_c3',options.prefs.prenii_unnormalized]);
+end
 ec2map=c2.img(:); ec2map(ec2map<0.6)=0; ec2map=logical(ec2map);
 ec3map=c3.img(:); ec3map(ec3map<0.6)=0; ec3map=logical(ec3map);
 
@@ -124,7 +209,7 @@ for s=1:length(seedfile)
     for i=1:signallength
         stringnum{i}=num2str(i);
     end
-    single_s_files=cellfun(@(x) [directory,spfx,restfname,'.nii',',',x],stringnum,'Uniformoutput',false);
+    single_s_files=cellfun(@(x) [restVolPath,',',x],stringnum,'Uniformoutput',false);
     single_s_files=single_s_files';
     V=spm_vol(single_s_files);
 
@@ -162,8 +247,11 @@ end
 interpol_tc=[cell2mat(seed_tc');interpol_tc];
 
 %% regress out movement parameters
-load([directory,'rp_',restfname,'.txt']); % rigid body motion parameters.
-rp_rest=eval(['rp_',restfname]);
+if isBIDS
+    rp_rest = load(fp.rp); % rigid body motion parameters.
+else
+    rp_rest = load([directory,'rp_',restfname,'.txt']); % rigid body motion parameters.
+end
 X(:,1)=ones(signallength,1);
 X(:,2)=WMTimecourse;
 X(:,3)=CSFTimecourse;
@@ -264,95 +352,133 @@ for s=1:length(seedfile)
 
         seed{s}.img(:)=interpvol;
         [pth,seedfn]=fileparts(seed{s}.fname);
-        outputfolder = options.lcm.func.connectome;
-        if strfind(seedfn,'rest')
-            seedfn(strfind(seedfn,'rest')-1:end)=[];
+        if isfield(options, 'lcm') && isfield(options.lcm, 'odir') && ~isempty(options.lcm.odir)
+            outDir = options.lcm.odir;
+        else
+            outDir = pth;
         end
-        seed{s}.fname=fullfile(pth,outputfolder,[seedfn,'_AvgR_native_unsmoothed.nii']);
+        if ~isfolder(outDir)
+            mkdir(outDir);
+        end
 
-        if ~exist(fullfile(pth,outputfolder),'dir')
-            mkdir(fullfile(pth,outputfolder))
+        if isfield(options, 'lcm') && isfield(options.lcm, 'func') && isfield(options.lcm.func, 'connectome')
+            connLabel = ea_getConnLabel(options.lcm.func.connectome);
+        else
+            connLabel = 'patientFMRI';
         end
+
+        % Avoid duplicating the fMRI run tag in both seed- and conn- entities
+        mapSeedFn = regexprep(seedfn, '_seed-fMRI[A-Za-z0-9]+(?=_|$)', '_seed-fMRI');
+        baseName = [mapSeedFn, '_conn-', connLabel];
+        avgRBoldUnsmoothed   = fullfile(outDir, [baseName, '_space-BOLD_desc-AvgRUnsmoothed_funcmap.nii']);
+        avgRBold             = fullfile(outDir, [baseName, '_space-BOLD_desc-AvgR_funcmap.nii']);
+        avgRFzBoldUnsmoothed = fullfile(outDir, [baseName, '_space-BOLD_desc-AvgRFzUnsmoothed_funcmap.nii']);
+        avgRFzBold           = fullfile(outDir, [baseName, '_space-BOLD_desc-AvgRFz_funcmap.nii']);
+        fzOutPath            = fullfile(outDir, [baseName, '_desc-AvgRFz_funcmap.nii']);
+        fzUnsmoothedPath     = fullfile(outDir, [baseName, '_desc-AvgRFzUnsmoothed_funcmap.nii']);
+
+        seed{s}.fname = avgRBoldUnsmoothed;
         ea_write_nii(seed{s});
         seed{s}.dt(1)=16;
         seed{s}.img(:)=atanh(seed{s}.img(:));
-        seed{s}.fname=fullfile(pth,outputfolder,[seedfn,'_AvgR_Fz_native_unsmoothed.nii']);
+        seed{s}.fname = avgRFzBoldUnsmoothed;
         ea_write_nii(seed{s});
 
-        matlabbatch{1}.spm.spatial.smooth.data = {fullfile(pth,outputfolder,[seedfn,'_AvgR_native_unsmoothed.nii'])
-            fullfile(pth,outputfolder,[seedfn,'_AvgR_Fz_native_unsmoothed.nii'])};
+        matlabbatch{1}.spm.spatial.smooth.data = {avgRBoldUnsmoothed; avgRFzBoldUnsmoothed};
         matlabbatch{1}.spm.spatial.smooth.fwhm = [8 8 8];
         matlabbatch{1}.spm.spatial.smooth.dtype = 0;
         matlabbatch{1}.spm.spatial.smooth.im = 0;
         matlabbatch{1}.spm.spatial.smooth.prefix = 's';
         spm_jobman('run',{matlabbatch}); clear matlabbatch
-        movefile(fullfile(pth,outputfolder,['s',seedfn,'_AvgR_native_unsmoothed.nii']),...
-            fullfile(pth,outputfolder,[seedfn,'_AvgR_native.nii']));
-        movefile(fullfile(pth,outputfolder,['s',seedfn,'_AvgR_Fz_native_unsmoothed.nii']),...
-            fullfile(pth,outputfolder,[seedfn,'_AvgR_Fz_native.nii']));
+        movefile(fullfile(outDir, ['s', baseName, '_space-BOLD_desc-AvgRUnsmoothed_funcmap.nii']), avgRBold);
+        movefile(fullfile(outDir, ['s', baseName, '_space-BOLD_desc-AvgRFzUnsmoothed_funcmap.nii']), avgRFzBold);
 
         % warp back to MNI:
+        if isBIDS
+            % Write Fisher-z map directly on the boldref grid so that
+            % from-BOLD_to-anchorNative transforms (including SPM absolute
+            % spmaffine) match the moving image geometry exactly.
+            fzVol = ea_load_nii(fp.boldref);
+            fzImg = atanh(expvol);
+            fzImg(~isfinite(fzImg)) = 0;
+            fzVol.img = single(fzImg);
+            fzVol.dt = [16, 0];
+            fzVol.fname = fzOutPath;
+            ea_write_nii(fzVol);
 
-        copyfile(fullfile(pth,outputfolder,[seedfn,'_AvgR_Fz_native_unsmoothed.nii']),...
-            fullfile(pth,outputfolder,[seedfn,'_AvgR_Fz.nii']));
-
-        % Check coregistration method
-        coregmethodsused = load([directory,'ea_coregmrmethod_applied.mat']);
-        coregPrefix = ['r',restfname,'_',anatfname];
-        if isfield(coregmethodsused, coregPrefix) && ~isempty(coregmethodsused.(coregPrefix))
-            % Disable Hybrid coregistration
-            coregmethod = strrep(coregmethodsused.(coregPrefix), 'Hybrid SPM & ', '');
-            fprintf(['For this pair of coregistrations, the user specifically approved the ',coregmethod,' method.\n',...
-                'Will overwrite the current global options and use this method.\n']);
-        else
-            coregmethod = 'SPM'; % fallback to SPM coregistration
-        end
-        options.coregmr.method = coregmethod;
-
-        % Check if the transformation already exists
-        xfm = ['hdmean', restfname, '2', anatfname, '_', lower(coregmethod), '\d*\.(mat|h5)$'];
-        transform = ea_regexpdir(directory, xfm, 0);
-
-        if numel(transform) == 0
-            warning('Transformation not found! Running coregistration now!');
-            transform = ea_coregimages(options,[directory,options.prefs.prenii_unnormalized],...
-                [directory, 'hdmean', restfname, '.nii'],...
-                [directory,'tmp.nii'],...
-                [],1,[],1);
-            ea_delete([directory,'tmp.nii']);
-            transform = transform{2}; % Inverse transformation
-        else
-            if numel(transform) > 1
-                warning(['Multiple transformations of the same type found! ' ...
-                    'Will use the last one:\n%s'], transform{end});
+            options = ea_ensure_fmri_coreg(options);
+            modBoldref = ea_getmodality(fp.boldref);
+            fwdBase = options.subj.coreg.transform.(modBoldref).forwardBaseName;
+            d = dir([fwdBase, '*.mat']);
+            d = d(~endsWith({d.name}, '44.mat'));
+            if isempty(d)
+                d = dir([fwdBase, '*.h5']);
             end
-            transform = transform{end};
-        end
+            if isempty(d)
+                error('Could not find BOLD-to-anchorNative transform for fMRI run "%s"!', restfname);
+            end
+            transform = fullfile(d(end).folder, d(end).name);
 
-        % Apply coregistration
-        ea_apply_coregistration([directory,options.prefs.prenii_unnormalized], ...
-            fullfile(pth,outputfolder,[seedfn,'_AvgR_Fz.nii']), ...
-            fullfile(pth,outputfolder,[seedfn,'_AvgR_Fz.nii']), ...
-            transform, 'linear');
+            % Apply coregistration (BOLD -> anchorNative)
+            ea_apply_coregistration(anchorPath, fzOutPath, fzOutPath, transform, 'linear');
+        else
+            copyfile(avgRFzBoldUnsmoothed, fzOutPath);
+            % Check coregistration method
+            coregmethodsused = load([directory,'ea_coregmrmethod_applied.mat']);
+            coregPrefix = ['r',restfname,'_',anatfname];
+            if isfield(coregmethodsused, coregPrefix) && ~isempty(coregmethodsused.(coregPrefix))
+                % Disable Hybrid coregistration
+                coregmethod = strrep(coregmethodsused.(coregPrefix), 'Hybrid SPM & ', '');
+                fprintf(['For this pair of coregistrations, the user specifically approved the ',coregmethod,' method.\n',...
+                    'Will overwrite the current global options and use this method.\n']);
+            else
+                coregmethod = 'SPM'; % fallback to SPM coregistration
+            end
+            options.coregmr.method = coregmethod;
+
+            % Check if the transformation already exists
+            xfm = ['hdmean', restfname, '2', anatfname, '_', lower(coregmethod), '\d*\.(mat|h5)$'];
+            transform = ea_regexpdir(directory, xfm, 0);
+
+            if numel(transform) == 0
+                warning('Transformation not found! Running coregistration now!');
+                transform = ea_coregimages(options,[directory,options.prefs.prenii_unnormalized],...
+                    [directory, 'hdmean', restfname, '.nii'],...
+                    [directory,'tmp.nii'],...
+                    [],1,[],1);
+                ea_delete([directory,'tmp.nii']);
+                transform = transform{2}; % Inverse transformation
+            else
+                if numel(transform) > 1
+                    warning(['Multiple transformations of the same type found! ' ...
+                        'Will use the last one:\n%s'], transform{end});
+                end
+                transform = transform{end};
+            end
+
+            % Apply coregistration
+            ea_apply_coregistration([directory,options.prefs.prenii_unnormalized], ...
+                fzOutPath, fzOutPath, transform, 'linear');
+        end
 
         % Apply normalization
         ea_apply_normalization_tofile(options,...
-            {fullfile(pth,outputfolder,[seedfn,'_AvgR_Fz.nii'])},...
-            {fullfile(pth,outputfolder,[seedfn,'_AvgR_Fz.nii'])},...
+            {fzOutPath},...
+            {fzOutPath},...
             0,1,ea_niigz([ea_getearoot,'templates',filesep,'spacedefinitions',filesep,'222.nii']));
 
-        nii=ea_load_nii(fullfile(pth,outputfolder,[seedfn,'_AvgR_Fz.nii']));
+        nii=ea_load_nii(fzOutPath);
         nii.img(nii.img==0)=nan;
         nii.dt(2)=1;
         ea_write_nii(nii);
-        matlabbatch{1}.spm.spatial.smooth.data = {fullfile(pth,outputfolder,[seedfn,'_AvgR_Fz.nii'])};
+        matlabbatch{1}.spm.spatial.smooth.data = {fzOutPath};
         matlabbatch{1}.spm.spatial.smooth.fwhm = [8 8 8];
         matlabbatch{1}.spm.spatial.smooth.dtype = 0;
         matlabbatch{1}.spm.spatial.smooth.im = 1;
         matlabbatch{1}.spm.spatial.smooth.prefix = 's';
         spm_jobman('run',{matlabbatch}); clear matlabbatch
-        movefile(fullfile(pth,outputfolder,[seedfn,'_AvgR_Fz.nii']),fullfile(pth,outputfolder,[seedfn,'_AvgR_Fz_unsmoothed.nii']));
-        movefile(fullfile(pth,outputfolder,['s',seedfn,'_AvgR_Fz.nii']),fullfile(pth,outputfolder,[seedfn,'_AvgR_Fz.nii']));
+        movefile(fzOutPath, fzUnsmoothedPath);
+        movefile(fullfile(outDir, ['s', baseName, '_desc-AvgRFz_funcmap.nii']), fzOutPath);
     end
 end
 

@@ -142,165 +142,200 @@ if contains(directory, ['derivatives', filesep, 'leaddbs'])
         options.subj.preproc.anat.dir = preprocAnatDir;
 
         % add missing ones
-        options.subj.preproc.dwi  = struct('dir', preprocDwiDir);
-        options.subj.preproc.func = struct('dir', preprocFuncDir);
+        options.subj.preproc.dwi  = struct();
+        options.subj.preproc.func = struct();
 
+        rawDataDir = fullfile(BIDSRoot, 'rawdata', ['sub-', options.subj.subjId]);
 
-        % rs-fMRI: Copy from rawdata to preprocessing/func if not present
-        if ~isfolder(preprocFuncDir)
-            mkdir(preprocFuncDir);
-        end
+        % rs-fMRI: Read-only multi-run discovery (preprocessing/func + rawdata)
+        boldBaseNames = discover_func_basenames(preprocFuncDir, rawDataDir);
+        if ~isempty(boldBaseNames)
+            coregFuncDir      = fullfile(options.subj.subjDir, 'coregistration', 'func');
+            coregTransformDir = fullfile(options.subj.subjDir, 'coregistration', 'transformations');
+            coregCheckregDir  = fullfile(options.subj.subjDir, 'coregistration', 'checkreg');
 
-        % Search for BOLD in preprocessing/func first
-        boldFiles = dir(fullfile(preprocFuncDir, '*_bold.nii'));
-        if isempty(boldFiles)
-            boldFiles = dir(fullfile(preprocFuncDir, '*_bold.nii.gz'));
-        end
-
-        % If not found, copy from rawdata
-        if isempty(boldFiles)
-            rawDataDir = fullfile(BIDSRoot, 'rawdata', ['sub-', options.subj.subjId]);
-            rawBoldFiles = dir(fullfile(rawDataDir, '**', '*_bold.nii.gz'));
-            if isempty(rawBoldFiles)
-                rawBoldFiles = dir(fullfile(rawDataDir, '**', '*_bold.nii'));
+            if ~isfield(options.subj, 'coreg') || isempty(options.subj.coreg)
+                options.subj.coreg = struct();
+            end
+            if ~isfield(options.subj.coreg, 'func')
+                options.subj.coreg.func = struct();
+            end
+            if ~isfield(options.subj.coreg, 'transform')
+                options.subj.coreg.transform = struct();
+            end
+            if ~isfield(options.subj.coreg, 'checkreg')
+                options.subj.coreg.checkreg = struct();
+            end
+            if ~isfield(options.subj.coreg.checkreg, 'func')
+                options.subj.coreg.checkreg.func = struct();
             end
 
-            if ~isempty(rawBoldFiles)
-                % Copy first BOLD file
-                srcBold = fullfile(rawBoldFiles(1).folder, rawBoldFiles(1).name);
-                [~, boldBaseName, boldExt] = fileparts(rawBoldFiles(1).name);
-                if strcmp(boldExt, '.gz')
-                    [~, boldBaseName] = fileparts(boldBaseName); % remove .nii from .nii.gz
+            % Detect collisions when acq/dir are omitted
+            nBold = numel(boldBaseNames);
+            baseKeys = cell(1, nBold);
+            for fi = 1:nBold
+                [~, baseKeys{fi}] = ea_getfmriprefix(options.subj.subjId, boldBaseNames{fi}, false);
+            end
+
+            firstFuncKey = '';
+            for fi = 1:nBold
+                boldBaseName = boldBaseNames{fi};
+                needsAcqDir = sum(strcmp(baseKeys, baseKeys{fi})) > 1;
+                [funcPrefix, funcKey] = ea_getfmriprefix(options.subj.subjId, boldBaseName, needsAcqDir);
+                if isfield(options.subj.preproc.func, funcKey)
+                    % Fallback disambiguation if even acq/dir match
+                    funcKey = matlab.lang.makeValidName(sprintf('%s_%d', funcKey, fi));
                 end
-                targetBold = fullfile(preprocFuncDir, [boldBaseName, '.nii']);
-
-                if ~exist(targetBold, 'file')
-                    fprintf('Copying rs-fMRI data from rawdata to preprocessing/func...\n');
-                    if endsWith(srcBold, '.gz')
-                        % Gunzip and copy
-                        copyfile(srcBold, [targetBold, '.gz']);
-                        gunzip([targetBold, '.gz']);
-                        delete([targetBold, '.gz']);
-                    else
-                        copyfile(srcBold, targetBold);
-                    end
-                    fprintf('rs-fMRI data copied successfully.\n');
+                if isempty(firstFuncKey)
+                    firstFuncKey = funcKey;
                 end
 
-                boldFiles = dir(fullfile(preprocFuncDir, '*_bold.nii'));
+                sesTok = regexp(boldBaseName, '(?<=_ses-)[^_]+', 'match', 'once');
+                boldPath       = fullfile(preprocFuncDir, [boldBaseName, '.nii']);
+                jsonPath       = fullfile(preprocFuncDir, [boldBaseName, '.json']);
+                realignedPath  = fullfile(preprocFuncDir, [funcPrefix, 'desc-realigned_bold.nii']);
+                boldrefPath    = fullfile(preprocFuncDir, [funcPrefix, 'boldref.nii']);
+                rpPath         = fullfile(preprocFuncDir, [funcPrefix, 'desc-confounds_motion.txt']);
+                smoothedPath   = fullfile(preprocFuncDir, [funcPrefix, 'desc-preproc_bold.nii']);
+                gmMaskPath     = fullfile(preprocFuncDir, [funcPrefix, 'space-BOLD_label-GM_mask.nii']);
+                wmMaskPath     = fullfile(preprocFuncDir, [funcPrefix, 'space-BOLD_label-WM_mask.nii']);
+                csfMaskPath    = fullfile(preprocFuncDir, [funcPrefix, 'space-BOLD_label-CSF_mask.nii']);
+
+                boldrefCoregPath = fullfile(coregFuncDir, [funcPrefix, 'space-anchorNative_boldref.nii']);
+                [~, boldrefCoregName] = fileparts(boldrefCoregPath);
+                modBoldref = ea_getmodality(boldrefPath);
+
+                options.subj.preproc.func.(funcKey) = struct( ...
+                    'key',       funcKey, ...
+                    'ses',       sesTok, ...
+                    'prefix',    funcPrefix, ...
+                    'bold',      boldPath, ...
+                    'json',      jsonPath, ...
+                    'realigned', realignedPath, ...
+                    'boldref',   boldrefPath, ...
+                    'rp',        rpPath, ...
+                    'smoothed',  smoothedPath, ...
+                    'gmMask',    gmMaskPath, ...
+                    'wmMask',    wmMaskPath, ...
+                    'csfMask',   csfMaskPath);
+
+                options.subj.coreg.func.(funcKey) = struct( ...
+                    'boldref', boldrefCoregPath);
+
+                options.subj.coreg.transform.(modBoldref) = struct( ...
+                    'forwardBaseName', fullfile(coregTransformDir, [funcPrefix, 'from-BOLD_to-anchorNative_desc-']), ...
+                    'inverseBaseName', fullfile(coregTransformDir, [funcPrefix, 'from-anchorNative_to-BOLD_desc-']));
+
+                options.subj.coreg.checkreg.func.(funcKey) = struct( ...
+                    'boldref', fullfile(coregCheckregDir, [boldrefCoregName, '.png']));
+            end
+
+            if ~isempty(firstFuncKey)
+                options = ea_setfmrisession(options, firstFuncKey);
             end
         end
 
-        % Set rest and pprest paths
-        if ~isempty(boldFiles)
-            fullBoldPath = fullfile(boldFiles(1).folder, boldFiles(1).name);
-            options.prefs.rest = strrep(fullBoldPath, [options.subj.subjDir, filesep], '');
-            % pprest is the smoothed+realigned version (sr prefix)
-            [fDir, fName, fExt] = fileparts(fullfile(boldFiles(1).folder, boldFiles(1).name));
-            srFile = fullfile(fDir, ['sr', fName, fExt]);
-            if exist(srFile, 'file')
-                options.prefs.pprest = strrep(srFile, [options.subj.subjDir, filesep], '');
-            end
-        end
-
-        % DWI: Copy from rawdata to preprocessing/dwi with BIDS-compliant names if not present
+        % DWI: Read-only multi-session discovery (preprocessing/dwi + rawdata)
         derivDwiDir = fullfile(options.subj.subjDir, 'preprocessing', 'dwi');
-        if ~isfolder(derivDwiDir)
-            mkdir(derivDwiDir);
-        end
+        dwiBaseNames = discover_dwi_basenames(derivDwiDir, rawDataDir);
 
-        % First check if DWI already exists in preprocessing/dwi (exclude macOS metadata files)
-        dwiFiles = dir(fullfile(derivDwiDir, '*_dwi.nii'));
-        dwiFiles = dwiFiles(~strncmp({dwiFiles.name}, '._', 2));
-
-        if isempty(dwiFiles)
-            % If not found, look in rawdata (search recursively)
-            rawDataDir = fullfile(BIDSRoot, 'rawdata', ['sub-', options.subj.subjId]);
-            rawDwiFiles = dir(fullfile(rawDataDir, '**', '*_dwi.nii.gz'));
-            rawDwiFiles = rawDwiFiles(~strncmp({rawDwiFiles.name}, '._', 2));
-            if isempty(rawDwiFiles)
-                rawDwiFiles = dir(fullfile(rawDataDir, '**', '*_dwi.nii'));
-                rawDwiFiles = rawDwiFiles(~strncmp({rawDwiFiles.name}, '._', 2));
-            end
-        else
-            % DWI already in preprocessing - use it
-            rawDwiFiles = [];
-        end
-
-        if ~isempty(dwiFiles)
-            % DWI already exists in preprocessing/dwi - set paths directly
-            dwiPath = fullfile(dwiFiles(1).folder, dwiFiles(1).name);
-            [~, dwiBaseName] = fileparts(dwiPath);
-
-            options.prefs.dti = strrep(dwiPath, [options.subj.subjDir, filesep], '');
-            options.prefs.bval = fullfile('preprocessing', 'dwi', [dwiBaseName, '.bval']);
-            options.prefs.bvec = fullfile('preprocessing', 'dwi', [dwiBaseName, '.bvec']);
-            options.prefs.b0 = fullfile('preprocessing', 'dwi', ['sub-', subjId, '_ses-preop_b0.nii']);
-            options.prefs.fa = fullfile('preprocessing', 'dwi', ['sub-', subjId, '_ses-preop_fa.nii']);
-            options.prefs.fa2anat = fullfile('coregistration', 'anat', ['sub-', subjId, '_ses-preop_space-anchorNative_fa.nii']);
-            options.prefs.FTR_unnormalized = fullfile('connectomics', 'dMRI', 'FTR.mat');
-            
-            options.prefs.FTR_normalized   = fullfile('connectomics', 'dMRI', 'FTR_normalized.mat');
-
-            % --- Store in options.subj.preproc.dwi as well ---
-            options.subj.preproc.dwi.dwi = dwiPath;
-
-            % If you want absolute bval/bvec too
-            options.subj.preproc.dwi.bval = fullfile(options.subj.subjDir, options.prefs.bval);
-            options.subj.preproc.dwi.bvec = fullfile(options.subj.subjDir, options.prefs.bvec);
-
-            % Derived files (may not exist yet, but good to define expected locations)
-            options.subj.preproc.dwi.b0 = fullfile(options.subj.subjDir, options.prefs.b0);
-            options.subj.preproc.dwi.fa = fullfile(options.subj.subjDir, options.prefs.fa);
-
-        elseif ~isempty(rawDwiFiles)
-            % Use first DWI run found
-            rawDwiPath = fullfile(rawDwiFiles(1).folder, rawDwiFiles(1).name);
-            [~, dwiBaseName, dwiExt] = fileparts(rawDwiPath);
-            if strcmp(dwiExt, '.gz')
-                [~, dwiBaseName] = fileparts(dwiBaseName);
+        if ~isempty(dwiBaseNames)
+            try
+                templateSpace = ea_getspace;
+            catch
+                templateSpace = 'MNI152NLin2009bAsym';
             end
 
-            % Target BIDS-compliant file in derivatives/preprocessing/dwi/
-            targetDwi = fullfile(derivDwiDir, [dwiBaseName, '.nii']);
+            coregAnatDir      = fullfile(options.subj.subjDir, 'coregistration', 'anat');
+            coregTransformDir = fullfile(options.subj.subjDir, 'coregistration', 'transformations');
+            coregCheckregDir  = fullfile(options.subj.subjDir, 'coregistration', 'checkreg');
+            connDmriDir       = fullfile(options.subj.subjDir, 'connectomics', 'dMRI');
 
-            if ~exist(targetDwi, 'file')
-                if strcmp(dwiExt, '.gz')
-                    % Gunzip
-                    gunzip(rawDwiPath, derivDwiDir);
+            if ~isfield(options.subj, 'coreg') || isempty(options.subj.coreg)
+                options.subj.coreg = struct();
+            end
+            if ~isfield(options.subj.coreg, 'dwi')
+                options.subj.coreg.dwi = struct();
+            end
+            if ~isfield(options.subj.coreg, 'transform')
+                options.subj.coreg.transform = struct();
+            end
+            if ~isfield(options.subj.coreg, 'checkreg')
+                options.subj.coreg.checkreg = struct();
+            end
+            if ~isfield(options.subj.coreg.checkreg, 'dwi')
+                options.subj.coreg.checkreg.dwi = struct();
+            end
+            if ~isfield(options.subj, 'connectomics') || isempty(options.subj.connectomics)
+                options.subj.connectomics = struct();
+            end
+            options.subj.connectomics.dwi = struct();
+
+            firstSesKey = '';
+            for di = 1:numel(dwiBaseNames)
+                dwiBaseName = dwiBaseNames{di};
+                sesTok = regexp(dwiBaseName, '(?<=_ses-)[^_]+', 'match', 'once');
+                if isempty(sesTok)
+                    sesKey = 'default';
                 else
-                    % Copy
-                    copyfile(rawDwiPath, targetDwi);
+                    sesKey = matlab.lang.makeValidName(sesTok);
                 end
+                % Keep first run if multiple runs share the same session key
+                if isfield(options.subj.preproc.dwi, sesKey)
+                    continue;
+                end
+                if isempty(firstSesKey)
+                    firstSesKey = sesKey;
+                end
+
+                sesPrefix = ea_getdwiprefix(subjId, dwiBaseName);
+                b0Path    = fullfile(derivDwiDir, [sesPrefix, 'b0.nii']);
+                faPath    = fullfile(derivDwiDir, [sesPrefix, 'fa.nii']);
+                maskPath  = fullfile(derivDwiDir, [sesPrefix, 'space-DWI_label-Brain_mask.nii']);
+
+                modB0 = ea_getmodality(b0Path);
+                modFA = ea_getmodality(faPath);
+
+                coregDwiDir = fullfile(options.subj.subjDir, 'coregistration', 'dwi');
+                b0CoregPath = fullfile(coregDwiDir, [sesPrefix, 'space-anchorNative_b0.nii']);
+                faCoregPath = fullfile(coregDwiDir, [sesPrefix, 'space-anchorNative_fa.nii']);
+                fwdBase     = fullfile(coregTransformDir, [sesPrefix, 'from-DWI_to-anchorNative_desc-']);
+                invBase     = fullfile(coregTransformDir, [sesPrefix, 'from-anchorNative_to-DWI_desc-']);
+                [~, b0CoregName] = fileparts(b0CoregPath);
+                [~, faCoregName] = fileparts(faCoregPath);
+
+                options.subj.preproc.dwi.(sesKey) = struct( ...
+                    'ses',    sesTok, ...
+                    'prefix', sesPrefix, ...
+                    'modB0',  modB0, ...
+                    'modFA',  modFA, ...
+                    'dwi',    fullfile(derivDwiDir, [dwiBaseName, '.nii']), ...
+                    'bval',   fullfile(derivDwiDir, [dwiBaseName, '.bval']), ...
+                    'bvec',   fullfile(derivDwiDir, [dwiBaseName, '.bvec']), ...
+                    'b0',     b0Path, ...
+                    'fa',     faPath, ...
+                    'mask',   maskPath);
+
+                options.subj.coreg.dwi.(sesKey) = struct( ...
+                    'b0', b0CoregPath, ...
+                    'fa', faCoregPath);
+
+                options.subj.coreg.transform.(modB0) = struct( ...
+                    'forwardBaseName', fwdBase, ...
+                    'inverseBaseName', invBase);
+
+                options.subj.coreg.checkreg.dwi.(sesKey) = struct( ...
+                    'b0', fullfile(coregCheckregDir, [b0CoregName, '.png']), ...
+                    'fa', fullfile(coregCheckregDir, [faCoregName, '.png']));
+
+                options.subj.connectomics.dwi.(sesKey) = struct( ...
+                    'ftrDWI',  fullfile(connDmriDir, [sesPrefix, 'space-DWI_FTR.mat']), ...
+                    'ftrAnat', fullfile(connDmriDir, [sesPrefix, 'space-anchorNative_FTR.mat']), ...
+                    'ftrNorm', fullfile(connDmriDir, [sesPrefix, 'space-', templateSpace, '_FTR.mat']));
             end
 
-            % Copy .bval and .bvec
-            rawDwiDir = rawDwiFiles(1).folder;
-            rawDwiName = dwiBaseName;  % Already cleaned above
-            rawBval = fullfile(rawDwiDir, [rawDwiName, '.bval']);
-            rawBvec = fullfile(rawDwiDir, [rawDwiName, '.bvec']);
-            targetBval = fullfile(derivDwiDir, [dwiBaseName, '.bval']);
-            targetBvec = fullfile(derivDwiDir, [dwiBaseName, '.bvec']);
-
-            if exist(rawBval, 'file') && ~exist(targetBval, 'file')
-                copyfile(rawBval, targetBval);
-            end
-            if exist(rawBvec, 'file') && ~exist(targetBvec, 'file')
-                copyfile(rawBvec, targetBvec);
-            end
-
-            % Set prefs to BIDS paths (relative to subject dir)
-            if exist(targetDwi, 'file')
-                options.prefs.dti = strrep(targetDwi, [options.subj.subjDir, filesep], '');
-                options.prefs.bval = strrep(targetBval, [options.subj.subjDir, filesep], '');
-                options.prefs.bvec = strrep(targetBvec, [options.subj.subjDir, filesep], '');
-                % b0 and fa will be generated in same directory
-                options.prefs.b0 = fullfile('preprocessing', 'dwi', ['sub-', subjId, '_ses-preop_b0.nii']);
-                options.prefs.fa = fullfile('preprocessing', 'dwi', ['sub-', subjId, '_ses-preop_fa.nii']);
-                options.prefs.fa2anat = fullfile('coregistration', 'anat', ['sub-', subjId, '_ses-preop_space-anchorNative_fa.nii']);
-                % Fiber tracking output (BIDS: stored in connectomics/dMRI/)
-                options.prefs.FTR_unnormalized = fullfile('connectomics', 'dMRI', 'FTR.mat');
-                options.prefs.FTR_normalized   = fullfile('connectomics', 'dMRI', 'FTR_normalized.mat');
+            if ~isempty(firstSesKey)
+                options = ea_setdwisession(options, firstSesKey);
             end
         end
 
@@ -344,106 +379,95 @@ if contains(directory, ['derivatives', filesep, 'leaddbs'])
 
     % Final check: Ensure b0 path is set correctly (fallback if above logic failed)
     if ~isfield(options.prefs, 'b0') || strcmp(options.prefs.b0, 'b0.nii')
-        % BIDS path not set, try to find b0 file
         b0Files = dir(fullfile(options.subj.subjDir, 'preprocessing', 'dwi', '*_b0.nii'));
         if ~isempty(b0Files)
             options.prefs.b0 = fullfile('preprocessing', 'dwi', b0Files(1).name);
         end
     end
-
-    % Inject B0 as a modality into the standard coreg/checkreg structs so
-    % that ea_coregpreopmr and ea_checkreg handle it like any other modality.
-    if isfield(options, 'prefs') && isfield(options.prefs, 'b0') && ...
-            isfield(options.subj, 'coregDir') && ...
-            isfield(options.subj, 'coreg') && ...
-            isfield(options.subj.coreg, 'anat') && ...
-            isfield(options.subj.coreg.anat, 'preop') && ...
-            ~isfield(options.subj.coreg.anat.preop, 'b0')
-
-        b0PreprocessedPath = fullfile(options.subj.subjDir, options.prefs.b0);
-
-        % Default prefs always define b0.nii. Only register B0 once that
-        % volume exists, otherwise checkreg generation looks up a preop
-        % figure path that was never created.
-        if isfile(b0PreprocessedPath)
-            coregAnatDir      = fullfile(options.subj.coregDir, 'anat');
-            coregTransformDir = fullfile(options.subj.coregDir, 'transformations');
-            coregCheckregDir  = fullfile(options.subj.coregDir, 'checkreg');
-
-            b0CoregPath   = fullfile(coregAnatDir, ...
-                ['sub-', subjId, '_ses-preop_space-anchorNative_b0.nii']);
-            fwdBase       = fullfile(coregTransformDir, ...
-                ['sub-', subjId, '_from-DWI_to-anchorNative_desc-']);
-            invBase       = fullfile(coregTransformDir, ...
-                ['sub-', subjId, '_from-anchorNative_to-DWI_desc-']);
-            [~, b0CoregName] = fileparts(b0CoregPath);
-            b0CheckregFig = fullfile(coregCheckregDir, [b0CoregName, '.png']);
-
-            % Preprocessing source (input to ea_coregpreopmr)
-            if isfield(options.subj, 'preproc') && ...
-                    isfield(options.subj.preproc, 'anat') && ...
-                    isfield(options.subj.preproc.anat, 'preop')
-                options.subj.preproc.anat.preop.b0 = b0PreprocessedPath;
-            end
-
-            % Coregistered output path
-            options.subj.coreg.anat.preop.b0 = b0CoregPath;
-
-            % Transform base names
-            if isfield(options.subj.coreg, 'transform')
-                options.subj.coreg.transform.b0.forwardBaseName = fwdBase;
-                options.subj.coreg.transform.b0.inverseBaseName = invBase;
-            end
-
-            % Checkreg figure path. A single pre-op anchor leaves this field
-            % unset in BIDSFetcher, so create it with the B0 entry.
-            if isfield(options.subj.coreg, 'checkreg')
-                if ~isfield(options.subj.coreg.checkreg, 'preop')
-                    options.subj.coreg.checkreg.preop = struct;
-                end
-                options.subj.coreg.checkreg.preop.b0 = b0CheckregFig;
-            end
-        end
-    end
-
-    % Inject FA into coreg/checkreg structs when the coregistered FA exists on disk.
-    % FA is not coregistered independently — it inherits the B0->T1 transform.
-    if isfield(options.prefs, 'fa2anat') && ~isempty(options.prefs.fa2anat) && ...
-            isfield(options.subj, 'coregDir') && ...
-            isfield(options.subj, 'coreg') && ...
-            isfield(options.subj.coreg, 'anat') && ...
-            isfield(options.subj.coreg.anat, 'preop')
-
-        faCoregPath = fullfile(options.subj.subjDir, options.prefs.fa2anat);
-
-        % The 'fa' entry may already exist because an FA was also imported as
-        % an anatomical image (rawdata/anat/*_acq-fa.nii*). Its anchor-space
-        % file is never created (FA is not coregistered on its own), so the
-        % DWI-derived FA, which carries the B0 transform, replaces it.
-        hasOtherFa = isfield(options.subj.coreg.anat.preop, 'fa') && ...
-            ~strcmp(options.subj.coreg.anat.preop.fa, faCoregPath);
-
-        if isfile(faCoregPath) && (~isfield(options.subj.coreg.anat.preop, 'fa') || hasOtherFa)
-            faPreprocessedPath = fullfile(options.subj.subjDir, options.prefs.fa);
-            [~, faCoregName]   = fileparts(faCoregPath);
-            faCheckregFig      = fullfile(options.subj.coregDir, 'checkreg', [faCoregName, '.png']);
-
-            if isfield(options.subj, 'preproc') && ...
-                    isfield(options.subj.preproc, 'anat') && ...
-                    isfield(options.subj.preproc.anat, 'preop')
-                options.subj.preproc.anat.preop.fa = faPreprocessedPath;
-            end
-
-            options.subj.coreg.anat.preop.fa = faCoregPath;
-
-            if isfield(options.subj.coreg, 'checkreg')
-                if ~isfield(options.subj.coreg.checkreg, 'preop')
-                    options.subj.coreg.checkreg.preop = struct;
-                end
-                options.subj.coreg.checkreg.preop.fa = faCheckregFig;
-            end
-        end
-    end
 else
     error('Not a BIDS dataset!')
 end
+
+
+function baseNames = discover_dwi_basenames(derivDwiDir, rawDataDir)
+% Collect unique normalized DWI base names across preprocessing/dwi and rawdata,
+% ordering ses-preop first and the remaining sessions alphabetically.
+baseNames = {};
+
+if isfolder(derivDwiDir)
+    dwiFiles = dir(fullfile(derivDwiDir, '*_dwi.nii'));
+    dwiFiles = dwiFiles(~strncmp({dwiFiles.name}, '._', 2));
+    for i = 1:numel(dwiFiles)
+        [~, nm] = fileparts(dwiFiles(i).name);
+        baseNames{end+1} = nm;
+    end
+end
+
+if isfolder(rawDataDir)
+    rawDwiFiles = [dir(fullfile(rawDataDir, '**', '*_dwi.nii.gz')); ...
+                   dir(fullfile(rawDataDir, '**', '*_DTI.nii.gz')); ...
+                   dir(fullfile(rawDataDir, '**', '*_dwi.nii')); ...
+                   dir(fullfile(rawDataDir, '**', '*_DTI.nii'))];
+    rawDwiFiles = rawDwiFiles(~strncmp({rawDwiFiles.name}, '._', 2));
+    for i = 1:numel(rawDwiFiles)
+        [~, nm, ext] = fileparts(rawDwiFiles(i).name);
+        if strcmp(ext, '.gz')
+            [~, nm] = fileparts(nm);
+        end
+        nm = regexprep(nm, '_DTI$', '_dwi');
+        baseNames{end+1} = nm;
+    end
+end
+
+if isempty(baseNames)
+    return;
+end
+
+baseNames = unique(baseNames, 'stable');
+% Sort with ses-preop first, then alphabetical
+isPreop = cellfun(@(s) ~isempty(regexp(s, '_ses-preop_', 'once')), baseNames);
+preopNames = sort(baseNames(isPreop));
+otherNames = sort(baseNames(~isPreop));
+baseNames = [preopNames, otherNames];
+
+
+function baseNames = discover_func_basenames(derivFuncDir, rawDataDir)
+% Collect unique raw BOLD base names across preprocessing/func and rawdata,
+% excluding derived files (desc-realigned, desc-preproc, legacy r/sr/mean/hdmean).
+baseNames = {};
+
+if isfolder(derivFuncDir)
+    boldFiles = dir(fullfile(derivFuncDir, '*_bold.nii'));
+    boldFiles = boldFiles(~strncmp({boldFiles.name}, '._', 2));
+    boldFiles = boldFiles(~startsWith({boldFiles.name}, {'mean', 'r', 'sr', 'hdmean'}));
+    for i = 1:numel(boldFiles)
+        [~, nm] = fileparts(boldFiles(i).name);
+        if endsWith(nm, {'_desc-realigned_bold', '_desc-preproc_bold'})
+            continue;
+        end
+        baseNames{end+1} = nm;
+    end
+end
+
+if isfolder(rawDataDir)
+    rawBoldFiles = [dir(fullfile(rawDataDir, '**', '*_bold.nii.gz')); ...
+                    dir(fullfile(rawDataDir, '**', '*_bold.nii'))];
+    rawBoldFiles = rawBoldFiles(~strncmp({rawBoldFiles.name}, '._', 2));
+    for i = 1:numel(rawBoldFiles)
+        [~, nm, ext] = fileparts(rawBoldFiles(i).name);
+        if strcmp(ext, '.gz')
+            [~, nm] = fileparts(nm);
+        end
+        baseNames{end+1} = nm;
+    end
+end
+
+if isempty(baseNames)
+    return;
+end
+
+baseNames = unique(baseNames, 'stable');
+isPreop = cellfun(@(s) ~isempty(regexp(s, '_ses-preop_', 'once')), baseNames);
+preopNames = sort(baseNames(isPreop));
+otherNames = sort(baseNames(~isPreop));
+baseNames = [preopNames, otherNames];

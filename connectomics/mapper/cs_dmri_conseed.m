@@ -33,14 +33,15 @@ switch cmd
     case 'seed'
         cs_dmri_conseed_map(connBaseFolder,connName,sfile,cmd,space,options)
     case {'matrix', 'pmatrix'}
+        useNativeSeed = options.prefs.lcm.struc.patienttracts.nativeseed;
         for s=1:length(sfile)
             if strcmp(connBaseFolder, 'Patient''s fiber tracts')
-                if strcmp(connName, options.prefs.FTR_normalized) % patient specific fibertracts
-                    cfile=[options.uivatdirs{s},filesep,'connectomes',filesep,'dMRI',filesep,'wFTR.mat'];
+                [cfile, ~] = ea_resolve_patient_ftr(options.uivatdirs{s}, connName, useNativeSeed, options.prefs);
+                if ~isempty(cfile) && isfile(cfile)
                     [fibers,fidx]=ea_loadfibertracts(cfile);
                     redotree=1;
                 else % connectome type not supported
-                    ea_error(['Connectome file (',options.prefs.FTR_normalized,') vanished or not supported!']);
+                    ea_error(['Connectome file (',connName,') vanished or not supported!']);
                 end
             else
                 cfile=[connBaseFolder,'dMRI',filesep,connName];

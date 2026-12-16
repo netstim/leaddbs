@@ -4,19 +4,22 @@ function [gmtc,interpol_tc,voxelmask]=ea_extract_timecourses(options)
 %% prepare voxelmask:
 directory=[options.root,options.patientname,filesep];
 
-% BIDS FIX: Add prefix to filename only
-rest_r = ea_prependFilename(options.prefs.rest, 'r');
-ea_warp_parcellation(rest_r, options);
+isBIDS = isfield(options, 'subj') && isfield(options.subj, 'activeFuncKey') && ...
+    isfield(options.subj, 'preproc') && isfield(options.subj.preproc, 'func') && ...
+    isfield(options.subj.preproc.func, options.subj.activeFuncKey);
+
+if isBIDS
+    fp = options.subj.preproc.func.(options.subj.activeFuncKey);
+    refForWarp = options.prefs.rest_boldref;
+else
+    fp = struct();
+    refForWarp = ea_prependFilename(options.prefs.rest, 'r');
+end
+parcFile = ea_warp_parcellation(refForWarp, options);
 vizz=0;
 
 %% create voxelmask
-[~,rrf]=fileparts(options.prefs.rest);
-
-% BIDS FIX: For fMRI parcellations, use short name 'rest' instead of full BIDS name
-% This matches the naming in ea_warp_parcellation
-parcBaseName = 'rest';  % Always use 'rest' for fMRI-based parcellations
-
-Vatl=spm_vol([directory,'templates',filesep,'labeling',filesep,parcBaseName,'w',options.lc.general.parcellation,'.nii']);
+Vatl = spm_vol(parcFile);
 Xatl=spm_read_vols(Vatl);
 Xatl(isnan(Xatl))=0;
 nonzeros=find(Xatl(:));
@@ -53,25 +56,18 @@ voxelmask.locsvx(todel,:)=[];
 voxelmask.vals(todel)=[];
 
 %% set some initial parameters here:
-TR=options.lc.func.prefs.TR;
-if contains(directory, 'derivatives') || contains(directory, 'leaddbs')
-    prefsDir = fullfile(directory, 'prefs');
-    if ~isfolder(prefsDir), mkdir(prefsDir); end
-    save(fullfile(prefsDir, 'TR.mat'), 'TR');
-else
-    save([directory, 'TR.mat'], 'TR');
-end
+TR = resolve_fmri_tr(options, directory, isBIDS);
 
 
 %% Extract timecourses of specified ROI
-% ea_dispercent(0,'Extracting time courses');
-parfor i=1:signallength
-    disp(['Extracting time courses: ', num2str(i,'%03d'),'/',num2str(signallength)]);
-    interpol_tc(i,:)=spm_sample_vol(V{i},double(voxelmask.locsvx(:,1)),double(voxelmask.locsvx(:,2)),double(voxelmask.locsvx(:,3)),-2);
-%     ea_dispercent(i/signallength);
+interpol_tc = zeros(signallength, size(voxelmask.locsvx, 1));
+ea_dispercent(0, 'Extracting time courses');
+for i = 1:signallength
+    interpol_tc(i, :) = spm_sample_vol(V{i}, double(voxelmask.locsvx(:,1)), double(voxelmask.locsvx(:,2)), double(voxelmask.locsvx(:,3)), -2);
+    ea_dispercent(i / signallength);
 end
-% ea_dispercent(1,'end');
-interpol_tc=interpol_tc';
+ea_dispercent(1, 'end');
+interpol_tc = interpol_tc';
 
 disp('Done.');
 
@@ -163,35 +159,29 @@ disp('Calculating Global, WM and CSF-signals for signal regression...');
 
 [~,rf]=fileparts(options.prefs.rest);
 % regression steps
-% BIDS FIX: Build paths correctly
-[~, anatBaseName] = fileparts(ea_stripext(options.prefs.prenii_unnormalized));
-rest_r_noext = ea_stripext(rest_r);
-rest_r_c1 = ea_prependFilename(rest_r_noext, '', ['_c1', anatBaseName, '.nii']);
-rest_r_c2 = ea_prependFilename(rest_r_noext, '', ['_c2', anatBaseName, '.nii']);
-rest_r_c3 = ea_prependFilename(rest_r_noext, '', ['_c3', anatBaseName, '.nii']);
+if isBIDS
+    c1 = ea_load_nii(fp.gmMask);
+    c2 = ea_load_nii(fp.wmMask);
+    c3 = ea_load_nii(fp.csfMask);
+else
+    [~, anatBaseName] = fileparts(ea_stripext(options.prefs.prenii_unnormalized));
+    rest_r_noext = ea_stripext(refForWarp);
+    rest_r_c1 = ea_prependFilename(rest_r_noext, '', ['_c1', anatBaseName, '.nii']);
+    rest_r_c2 = ea_prependFilename(rest_r_noext, '', ['_c2', anatBaseName, '.nii']);
+    rest_r_c3 = ea_prependFilename(rest_r_noext, '', ['_c3', anatBaseName, '.nii']);
+    c1 = ea_load_nii(fullfile(directory, rest_r_c1));
+    c2 = ea_load_nii(fullfile(directory, rest_r_c2));
+    c3 = ea_load_nii(fullfile(directory, rest_r_c3));
+end
 
-c1=ea_load_nii(fullfile(directory, rest_r_c1));
-c2=ea_load_nii(fullfile(directory, rest_r_c2));
-c3=ea_load_nii(fullfile(directory, rest_r_c3));
-
-globmap=logical((c1.img>0.5)+(c2.img)>0.5+(c3.img>0.5));
+globmap = (c1.img > 0.5) | (c2.img > 0.5) | (c3.img > 0.5);
 ec2map=c2.img; ec2map(ec2map<0.6)=0; ec2map=logical(ec2map);
 ec3map=c3.img; ec3map(ec3map<0.6)=0; ec3map=logical(ec3map);
 
-WMTimecourse=zeros(signallength,1);
-CSFTimecourse=zeros(signallength,1);
-GlobTimecourse=zeros(signallength,1);
-parfor tmpt = 1:signallength
-    OneTimePoint=alltc(:,:,:,tmpt);
-    try
-        % Use mean with 'omitnan' instead of nanmean for parfor compatibility
-        GlobTimecourse(tmpt)=squeeze(mean(OneTimePoint(globmap(:)), 'omitnan'));
-        WMTimecourse(tmpt)=squeeze(mean(OneTimePoint(ec2map(:)), 'omitnan'));
-        CSFTimecourse(tmpt)=squeeze(mean(OneTimePoint(ec3map(:)), 'omitnan'));
-    catch ME
-        warning('Failed to extract timecourse at timepoint %d: %s', tmpt, ME.message);
-    end
-end
+alltc2d = reshape(alltc(:, :, :, 1:signallength), [], signallength);
+GlobTimecourse = mean(alltc2d(globmap(:), :), 1, 'omitnan')';
+WMTimecourse = mean(alltc2d(ec2map(:), :), 1, 'omitnan')';
+CSFTimecourse = mean(alltc2d(ec3map(:), :), 1, 'omitnan')';
 
 if vizz
     subplot(3,2,pcnt)
@@ -201,9 +191,12 @@ if vizz
 end
 
 % regress out movement parameters
-% BIDS FIX: Motion parameters file is in the same directory as the rest file
-[rest_dir, ~] = fileparts([directory, options.prefs.rest]);
-rp_file = fullfile(rest_dir, ['rp_', rf, '.txt']);
+if isBIDS && isfile(fp.rp)
+    rp_file = fp.rp;
+else
+    [rest_dir, ~] = fileparts([directory, options.prefs.rest]);
+    rp_file = fullfile(rest_dir, ['rp_', rf, '.txt']);
+end
 rp_rest = load(rp_file); % rigid body motion parameters.
 X1(:,1)=ones(signallength,1);
 X1(:,2)=rp_rest(1:signallength,1);
@@ -468,3 +461,51 @@ for sess=1:max(sessvec)
     X(:,sess)=sessvec==sess;
 end
 sessvec=X;
+
+
+function TR = resolve_fmri_tr(options, directory, isBIDS)
+% Resolve TR with BIDS JSON sidecar priority (Scheme A):
+%   1. Read RepetitionTime from the BOLD's *_bold.json sidecar if valid (> 0).
+%   2. Otherwise fall back to options.lc.func.prefs.TR and write it to the
+%      BOLD JSON sidecar so downstream tools (e.g. Mapper) read the same value.
+fallbackTR = options.lc.func.prefs.TR;
+
+if ~isBIDS
+    TR = fallbackTR;
+    save(fullfile(directory, 'TR.mat'), 'TR');
+    return;
+end
+
+if isfield(options.prefs, 'rest_json') && ~isempty(options.prefs.rest_json)
+    jsonFile = fullfile(directory, options.prefs.rest_json);
+else
+    [rDir, rBase] = fileparts(fullfile(directory, options.prefs.rest));
+    jsonFile = fullfile(rDir, [rBase, '.json']);
+end
+
+meta = struct();
+if isfile(jsonFile)
+    try
+        meta = loadjson(jsonFile);
+        if isfield(meta, 'RepetitionTime') && isnumeric(meta.RepetitionTime) && ...
+                isscalar(meta.RepetitionTime) && isfinite(meta.RepetitionTime) && meta.RepetitionTime > 0
+            TR = double(meta.RepetitionTime);
+            fprintf('Using TR = %.4g s (from %s)\n', TR, jsonFile);
+            return;
+        end
+    catch ME
+        warning('Failed to read JSON sidecar %s (%s); falling back to GUI TR.', jsonFile, ME.message);
+        meta = struct();
+    end
+end
+
+TR = double(fallbackTR);
+meta.RepetitionTime = TR;
+try
+    ea_mkdir(fileparts(jsonFile));
+    savejson('', meta, jsonFile);
+    fprintf('Using TR = %.4g s (from GUI fallback; written to %s)\n', TR, jsonFile);
+catch ME
+    warning('Could not write RepetitionTime to %s: %s', jsonFile, ME.message);
+    fprintf('Using TR = %.4g s (from GUI fallback)\n', TR);
+end

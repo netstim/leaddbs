@@ -15,20 +15,22 @@ directory=[options.root,options.patientname,filesep];
 
 vizz=0;
 
-% build white matter mask
-% BIDS: preprocessing/dwi/ttrackingmask.nii; legacy: subject root
-maskBIDS = fullfile(directory, 'preprocessing', 'dwi', 'ttrackingmask.nii');
-maskClassic = [directory,'ttrackingmask.nii'];
-maskPath = maskClassic;
-if isfile(maskBIDS)
-    maskPath = maskBIDS;
-elseif isfile(maskClassic)
-    maskPath = maskClassic;
+% build brain tracking mask in DWI space
+if isfield(options.prefs, 'trackingmask') && ~isempty(options.prefs.trackingmask)
+    maskPath = fullfile(directory, options.prefs.trackingmask);
+else
+    [~, b0Name] = fileparts(options.prefs.b0);
+    if isfield(options, 'subj') && isfield(options.subj, 'subjId') && ~isempty(options.subj.subjId)
+        subjId = options.subj.subjId;
+    else
+        subjId = options.patientname;
+    end
+    sesPrefix = ea_getdwiprefix(subjId, b0Name);
+    maskPath = fullfile(directory, 'preprocessing', 'dwi', [sesPrefix, 'space-DWI_label-Brain_mask.nii']);
 end
 if ~isfile(maskPath) || redo || ...
         (isfield(options, 'overwriteapproved') && options.overwriteapproved)
-    ea_gentrackingmask_brainmask(options,1)
-    if isfile(maskBIDS), maskPath = maskBIDS; else, maskPath = maskClassic; end
+    maskPath = ea_gentrackingmask(options, 1);
 end
 
 basedir = [options.earoot, 'ext_libs',filesep,'dsi_studio',filesep];
@@ -160,9 +162,14 @@ function ea_prepare_fib_gqi(DSISTUDIO, options, maskPath)
 directory=[options.root,options.patientname,filesep];
 [~,ftrbase]=fileparts(options.prefs.FTR_unnormalized);
 
-% Create SRC file
-srcFile = [directory,'dti.sz'];
+% Create temporary SRC file in preprocessing/dwi/
+dwiDir = fullfile(directory, 'preprocessing', 'dwi');
+if ~isfolder(dwiDir)
+    mkdir(dwiDir);
+end
+srcFile = fullfile(dwiDir, 'tmp_dti.sz');
 ea_delete(srcFile);
+cleanupSrc = onCleanup(@() ea_delete(srcFile));
 cmd = [DSISTUDIO,' --action=src --source=',ea_path_helper([directory,options.prefs.dti]),...
        ' --bval=',ea_path_helper([directory,options.prefs.bval]),...
        ' --bvec=',ea_path_helper([directory,options.prefs.bvec]),...
@@ -197,7 +204,6 @@ cmd = [DSISTUDIO,' --action=rec --source=',ea_path_helper(srcFile),...
        ' --overwrite=1'];
 
 err = ea_runcmd(cmd);
-ea_delete(srcFile);
 
 if err || ~isfile(fibFile)
     ea_error('DSI studio failed to generate the FIB file!', simpleStack=1);

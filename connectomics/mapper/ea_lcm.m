@@ -178,9 +178,10 @@ switch modality
                         nii(cnt)=ea_load_nii([vatdir,'tmp_',sidec,'.nii']);
                         nii(cnt).img(isnan(nii(cnt).img))=0;
                         cnt=cnt+1;
-                    else
-                        error('Seed file %s doesn''t exist!', vtaFile);
                     end
+                end
+                if cnt == 1
+                    error('No VTA seed files found in %s!', vatdir);
                 end
 
                 Cnii=nii(1);
@@ -213,7 +214,7 @@ switch modality
             end
 
             if ~strcmp(cname,'No functional connectome found.') && ~isfile([ea_getconnectomebase('fMRI'),cname,filesep,'dataset_volsurf.mat']) % patient specific rs-fMRI
-                seedLabel = erase(cname, 'Patient''s fMRI - ');
+                [~, ~, ~, seedLabel] = ea_resolve_patient_fmri(options.uivatdirs{pt}, cname, options);
             else
                 seedLabel = 'fMRI';
             end
@@ -239,6 +240,7 @@ switch modality
                         vtaFile = vtaFile{1};
                         if ~strcmp(cname,'No functional connectome found.')
                             if ~exist([ea_getconnectomebase('fMRI'),cname,filesep,'dataset_volsurf.mat'],'file') && ~isfield(options.lcm,'onlygenvats') % patient specific rs-fMRI
+                                copyfile(vtaFile, [vatdir, 'tmp_', sidec, '.nii']);
                                 nii(cnt) = ea_warp_vat2rest(cname,vatdir,sidec,options);
                             else
                                 nii(cnt) = ea_conformseedtofmri([ea_getconnectomebase('fMRI'),cname,filesep,'dataset_volsurf.mat'], vtaFile);
@@ -277,12 +279,11 @@ end
 
 function vatseed = ea_warp_vat2rest(cname,vatdir,sidec,options)
 
-restfname = erase(cname, 'Patient''s fMRI - ');
-
-options.prefs.rest=[restfname,'.nii']; % make sure the proper rest_* is used
-
 directory=[fileparts(fileparts(fileparts(fileparts(vatdir)))),filesep];
-options=ea_getptopts(directory,options);
+[restPath, funcKey, ~, ~, options] = ea_resolve_patient_fmri(directory, cname, options);
+[~, restfname] = fileparts(restPath);
+restfname = regexprep(restfname, '\.nii$', '');
+options.prefs.rest=[restfname,'.nii']; % make sure the proper rest_* is used
 
 % warp VTA to native subject space (anchor modality):
 ea_apply_normalization_tofile(options,{[vatdir,'tmp_',sidec,'.nii']},{[vatdir,'tmp_',sidec,'.nii']},1,1);
@@ -294,6 +295,57 @@ anat_vat = ea_load_nii([vatdir,'tmp_',sidec,'.nii']);
 [xx,yy,zz] = ind2sub(size(anat_vat.img),ix);
 vox_anat = [xx;yy;zz;1];
 
+if ~isempty(funcKey)
+    options = ea_prepare_fmri_bids(options);
+    funcOpts = ea_setfmrisession(options, funcKey);
+    funcOpts = ea_ensure_fmri_coreg(funcOpts);
+    fp = funcOpts.subj.preproc.func.(funcKey);
+    anchorPath = funcOpts.subj.coreg.anat.preop.(funcOpts.subj.AnchorModality);
+
+    modBoldref = ea_getmodality(fp.boldref);
+    invBase = funcOpts.subj.coreg.transform.(modBoldref).inverseBaseName;
+    d = dir([invBase, '*.mat']);
+    d = d(~endsWith({d.name}, '44.mat'));
+    if isempty(d)
+        d = dir([invBase, '*.h5']);
+    end
+    if isempty(d)
+        error('Could not find anchorNative-to-BOLD transform for fMRI run "%s"!', restfname);
+    end
+    transform = fullfile(d(end).folder, d(end).name);
+    methodTok = regexp(d(end).name, '(?<=_desc-)[^\.]+', 'match', 'once');
+    if isempty(methodTok)
+        methodTok = 'spm';
+    end
+
+    % Use a temporary 0.7mm reference grid in BOLD space (no persistent hdmean file)
+    tmpRef = [tempname, '.nii'];
+    cTmp = onCleanup(@() ea_delete(tmpRef));
+    ea_reslice_nii(fp.boldref, tmpRef, [0.7, 0.7, 0.7], 0, 0, 1, [], [], 3);
+
+    ea_apply_coregistration(tmpRef, ...
+        [vatdir, 'tmp_', sidec, '.nii'], ...
+        [vatdir, 'tmp_', sidec, '.nii'], ...
+        transform, 'linear');
+
+    rest_vat = ea_load_nii([vatdir, 'tmp_', sidec, '.nii']);
+    if ~any(rest_vat.img(:))
+        warning('Image empty (potentially due to poor resolution and interpolation), trying to set peak manually');
+        [~, vox_rest] = ea_map_coords(vox_anat, anchorPath, transform, tmpRef, upper(methodTok));
+        vox_rest = round(vox_rest);
+        try
+            rest_vat.img(vox_rest(1), vox_rest(2), vox_rest(3)) = 1;
+            ea_write_nii(rest_vat);
+        catch
+            msgbox(['Attempted to manually set peak voxel to ''', rest_vat.fname, ''', but it seems to reside out of bounds.']);
+        end
+    end
+
+    vatseed = ea_load_nii([vatdir, 'tmp_', sidec, '.nii']);
+    return;
+end
+
+% Legacy path
 % prepare coregistration from anchor modality to rest file
 refname = ['r', restfname];
 [~,anatfname] = fileparts(options.prefs.prenii_unnormalized);

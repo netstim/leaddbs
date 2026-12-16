@@ -35,12 +35,11 @@ end
 % 2) FA-in-anat: output path
 isBIDS = contains(directory, 'derivatives') || contains(directory, 'leaddbs');
 if isBIDS
-    coregAnatDir = fullfile(directory, 'coregistration', 'anat');
-    ea_mkdir(coregAnatDir);
-    % BIDS-style name: sub-XXX_ses-preop_space-anchorNative_fa.nii
-    fa2anatName = ['sub-', options.subj.subjId, '_ses-preop_space-anchorNative_fa.nii'];
-    fa2anatPath = fullfile(coregAnatDir, fa2anatName);
-    fa2anatRel  = fullfile('coregistration', 'anat', fa2anatName);
+    coregDwiDir = fullfile(directory, 'coregistration', 'dwi');
+    ea_mkdir(coregDwiDir);
+    [~, fa2anatPath] = ea_getfapaths(options);
+    [~, fa2anatBase, fa2anatExt] = fileparts(fa2anatPath);
+    fa2anatRel = fullfile('coregistration', 'dwi', [fa2anatBase, fa2anatExt]);
 else
     fa2anatPath = fullfile(directory, options.prefs.fa2anat);
     fa2anatRel  = options.prefs.fa2anat;
@@ -122,59 +121,43 @@ end
 
 
 function options = add_fa_to_options(options, fa2anatPath, faPath)
-% Add the FA (anchor space) to the coreg/preproc/checkreg structs, the same
-% way ea_getptopts does, so it gets a checkreg figure and is reviewed.
-if ~isfile(fa2anatPath) || ...
-        ~isfield(options, 'subj') || ...
-        ~isfield(options.subj, 'coreg') || ...
-        ~isfield(options.subj.coreg, 'anat') || ...
-        ~isfield(options.subj.coreg.anat, 'preop') || ...
-        ~isfield(options.subj, 'preproc') || ...
-        ~isfield(options.subj.preproc, 'anat') || ...
-        ~isfield(options.subj.preproc.anat, 'preop')
+% Ensure the FA (anchor space) is registered under options.subj.coreg.dwi.<ses>.
+if ~isfile(fa2anatPath) || ~isfield(options, 'subj') || ~isfield(options.subj, 'coreg')
     return;
 end
-
-% Already the DWI-derived FA: nothing to do. Any other 'fa' entry (e.g. an FA
-% imported as anatomical image, whose anchor-space file never exists) is
-% replaced by the DWI-derived FA, which carries the B0 transform.
-if isfield(options.subj.coreg.anat.preop, 'fa') && ...
-        strcmp(options.subj.coreg.anat.preop.fa, fa2anatPath)
-    return;
+sesTok = regexp(fa2anatPath, '(?<=_ses-)[^_]+', 'match', 'once');
+if isempty(sesTok)
+    sesKey = 'default';
+else
+    sesKey = matlab.lang.makeValidName(sesTok);
 end
-
-options.subj.coreg.anat.preop.fa   = fa2anatPath;
-options.subj.preproc.anat.preop.fa = faPath;
-
-if isfield(options.subj, 'coregDir') && ...
-        isfield(options.subj.coreg, 'checkreg')
-    if ~isfield(options.subj.coreg.checkreg, 'preop')
-        options.subj.coreg.checkreg.preop = struct;
-    end
+options.subj.coreg.dwi.(sesKey).fa = fa2anatPath;
+options.subj.preproc.dwi.(sesKey).fa = faPath;
+if isfield(options.subj, 'coregDir') && isfield(options.subj.coreg, 'checkreg')
     [~, faCoregName] = fileparts(fa2anatPath);
-    options.subj.coreg.checkreg.preop.fa = fullfile( ...
+    options.subj.coreg.checkreg.dwi.(sesKey).fa = fullfile( ...
         options.subj.coregDir, 'checkreg', [faCoregName, '.png']);
 end
 
-function [hit, method] = find_b0_t1_forward_transform(directory, options) %#ok<INUSD>
+
+function [hit, method] = find_b0_t1_forward_transform(directory, options)
 % Return the B0->anchor forward transform written by the B0 coregistration,
 % or '' if the method used for the B0 does not save a reusable transform.
-%
-% The method is taken from the coregistration log (method.b0), i.e. the
-% method that actually produced the current B0 — not the method currently
-% selected in the GUI. Transform files left over from other methods are
-% never used.
-
 hit = '';
+b0Mod = ea_getmodality(options.prefs.b0);
 
-% 1. Method actually used for the B0
+% 1. Method actually used for this session's B0
 method = '';
 if isfield(options, 'subj') && isfield(options.subj, 'coreg') && ...
         isfield(options.subj.coreg, 'log') && isfile(options.subj.coreg.log.method)
     try
         json = loadjson(options.subj.coreg.log.method);
-        if isfield(json, 'method') && isfield(json.method, 'b0')
-            method = json.method.b0;
+        if isfield(json, 'method')
+            if isfield(json.method, b0Mod)
+                method = json.method.(b0Mod);
+            elseif strcmpi(b0Mod, 'preop_b0') && isfield(json.method, 'b0')
+                method = json.method.b0;
+            end
         end
     catch
     end
@@ -183,8 +166,7 @@ if isempty(method) && isfield(options, 'coregmr') && isfield(options.coregmr, 'm
     method = options.coregmr.method;
 end
 
-% 2. Suffix written by ea_coregpreopmr for this method. Methods without a
-% saved transform (FLIRT BBR, hybrids, ANTs nonlinear) return ''.
+% 2. Suffix written by ea_coregpreopmr for this method.
 switch lower(method)
     case lower({'ANTs (Avants 2008)', 'ANTs'})
         suffix = 'ants.mat';
@@ -198,12 +180,25 @@ switch lower(method)
         return;
 end
 
-if ~isfield(options.subj.coreg, 'transform') || ~isfield(options.subj.coreg.transform, 'b0')
+if ~isfield(options.subj.coreg, 'transform')
     return;
 end
-candidate = [options.subj.coreg.transform.b0.forwardBaseName, suffix];
+if isfield(options.subj.coreg.transform, b0Mod)
+    fwdBase = options.subj.coreg.transform.(b0Mod).forwardBaseName;
+elseif isfield(options.subj.coreg.transform, 'b0')
+    fwdBase = options.subj.coreg.transform.b0.forwardBaseName;
+else
+    return;
+end
+candidate = [fwdBase, suffix];
 if isfile(candidate)
     hit = candidate;
+else
+    % Fallback for pre-session-tagged transform files
+    legacyCandidate = regexprep(candidate, '_ses-[^_]+(?=_from-)', '');
+    if ~strcmp(legacyCandidate, candidate) && isfile(legacyCandidate)
+        hit = legacyCandidate;
+    end
 end
 
 
@@ -211,12 +206,19 @@ function stale = fa_is_stale(fa2anatPath, options)
 % FA in anchor space is stale when it is older than the coregistered B0.
 stale = false;
 if ~isfield(options, 'subj') || ~isfield(options.subj, 'coreg') || ...
-        ~isfield(options.subj.coreg.anat, 'preop') || ...
-        ~isfield(options.subj.coreg.anat.preop, 'b0') || ...
-        ~isfile(options.subj.coreg.anat.preop.b0)
+        ~isfield(options.subj.coreg, 'dwi') || ~isstruct(options.subj.coreg.dwi)
+    return;
+end
+sesTok = regexp(fa2anatPath, '(?<=_ses-)[^_]+', 'match', 'once');
+if isempty(sesTok)
+    sesKey = 'default';
+else
+    sesKey = matlab.lang.makeValidName(sesTok);
+end
+if ~isfield(options.subj.coreg.dwi, sesKey) || ~isfile(options.subj.coreg.dwi.(sesKey).b0)
     return;
 end
 faInfo = dir(fa2anatPath);
-b0Info = dir(options.subj.coreg.anat.preop.b0);
+b0Info = dir(options.subj.coreg.dwi.(sesKey).b0);
 % 2 s tolerance for file system time stamp resolution
 stale = faInfo.datenum < b0Info.datenum - 2/86400;

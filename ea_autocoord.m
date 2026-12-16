@@ -68,6 +68,30 @@ if strcmp(options.leadprod, 'dbs')
             if ismember(returnCode, {'okay', 'discard', 'empty'})
                 ea_delete(fullfile(options.subj.rawdataDir, 'unsorted'));
             end
+            if ismember(returnCode, {'discard', 'empty'})
+                rawEntries = dir(options.subj.rawdataDir);
+                rawEntries = rawEntries(~ismember({rawEntries.name}, {'.', '..', '.DS_Store'}));
+                sourceEntries = [];
+                if isfolder(options.subj.sourcedataDir)
+                    sourceEntries = dir(options.subj.sourcedataDir);
+                    sourceEntries = sourceEntries(~ismember({sourceEntries.name}, {'.', '..', '.DS_Store'}));
+                end
+                if isempty(rawEntries) && isempty(sourceEntries)
+                    ea_delete({options.subj.rawdataDir; options.subj.subjDir; options.subj.sourcedataDir});
+                    if isfield(options, 'leadfigure') && ~isempty(options.leadfigure)
+                        curUipatdir = getappdata(options.leadfigure, 'uipatdir');
+                        if iscell(curUipatdir)
+                            curUipatdir = curUipatdir(~strcmp(strip(curUipatdir, 'right', filesep), strip(options.subj.subjDir, 'right', filesep)));
+                        else
+                            curUipatdir = {};
+                        end
+                        if isempty(curUipatdir)
+                            curUipatdir = {bids.datasetDir};
+                        end
+                        setappdata(options.leadfigure, 'uipatdir', curUipatdir);
+                    end
+                end
+            end
         else
             ea_cprintf('CmdWinWarnings', 'No unsorted raw images found for "%s"!\n', options.subj.subjId);
         end
@@ -306,49 +330,69 @@ if ~strcmp(options.patientname,'No Patient Selected') && ~isempty(options.patien
     if options.coregmr.do
         % Coregister pre-op MRIs to pre-op anchor image
 
-        % If doing coregistration and there is Dwi -> Create b0 and FA
+        % If doing coregistration and there is DWI -> prepare all DWI sessions,
+        % then export b0 and FA for each session before coregistration
         options = ea_getptopts(options.subj.subjDir, options);
-        if isfile(fullfile(options.subj.subjDir,options.prefs.dti))
-            % Ensure a b0 image exists at options.prefs.b0 before the
-            % coregistration loop runs. B0->T1 coregistration itself is
-            % handled by ea_coregpreopmr below (B0 is now a regular
-            % modality injected into options.subj.coreg.anat.preop).
-            if ~isfile(fullfile(options.subj.subjDir, options.prefs.b0))
-                try
-                    ea_exportb0(options);
-                catch MEb0
-                    warning('Lead-Connectome DWI preparation: automatic b0 export failed (%s). Proceeding with existing configuration.', MEb0.message);
+        options = ea_prepare_dti_bids(options);
+        dwiSessions = {};
+        if isfield(options.subj, 'preproc') && isfield(options.subj.preproc, 'dwi') && ...
+                isstruct(options.subj.preproc.dwi)
+            dwiSessions = fieldnames(options.subj.preproc.dwi);
+        end
+        for ds = 1:numel(dwiSessions)
+            sesOpts = ea_setdwisession(options, dwiSessions{ds});
+            if isfile(fullfile(sesOpts.subj.subjDir, sesOpts.prefs.dti))
+                if ~isfile(fullfile(sesOpts.subj.subjDir, sesOpts.prefs.b0))
+                    try
+                        ea_exportb0(sesOpts);
+                    catch MEb0
+                        warning('Lead-Connectome DWI preparation: automatic b0 export failed (%s). Proceeding with existing configuration.', MEb0.message);
+                    end
                 end
-            end
-
-            % Create the FA (DWI space) BEFORE the B0 coregistration, so that
-            % ea_coregpreopmr can carry it along with the B0 transform.
-            if ~isfile(fullfile(options.subj.subjDir, options.prefs.fa))
-                try
-                    ea_isolate_fa(options);
-                catch MEfa
-                    warning('Lead-Connectome DWI preparation: FA export failed (%s). Proceeding.', MEfa.message);
+                if ~isfile(fullfile(sesOpts.subj.subjDir, sesOpts.prefs.fa))
+                    try
+                        ea_isolate_fa(sesOpts);
+                    catch MEfa
+                        warning('Lead-Connectome DWI preparation: FA export failed (%s). Proceeding.', MEfa.message);
+                    end
                 end
-            end
-
-            % ea_getptopts only registers B0 once the volume exists.
-            % Refresh so coregistration and checkreg see that path.
-            if isfile(fullfile(options.subj.subjDir, options.prefs.b0))
-                options = ea_getptopts(options.subj.subjDir, options);
             end
         end
 
-        % Coregister all pre-op MRIs to anchor, including B0 
+        % If doing coregistration and there is fMRI -> prepare all BOLD runs
+        % and run SPM realignment to produce boldref before coregistration
+        options = ea_prepare_fmri_bids(options);
+        funcKeys = {};
+        if isfield(options.subj, 'preproc') && isfield(options.subj.preproc, 'func') && ...
+                isstruct(options.subj.preproc.func)
+            funcKeys = fieldnames(options.subj.preproc.func);
+        end
+        for fk = 1:numel(funcKeys)
+            funcOpts = ea_setfmrisession(options, funcKeys{fk});
+            if isfile(fullfile(funcOpts.subj.subjDir, funcOpts.prefs.rest))
+                if ~isfile(fullfile(funcOpts.subj.subjDir, funcOpts.prefs.rest_boldref)) || ...
+                        ~isfile(fullfile(funcOpts.subj.subjDir, funcOpts.prefs.rest_realigned))
+                    try
+                        ea_realign_fmri(funcOpts);
+                    catch MEfmri
+                        warning('Lead-Connectome fMRI preparation: automatic realignment / boldref export failed (%s): %s', funcKeys{fk}, MEfmri.message);
+                    end
+                end
+            end
+        end
+
+        % Coregister all pre-op MRIs, DWI b0s, and fMRI boldrefs to anchor
         coregDone = ea_coregpreopmr(options);
 
-        if isfile(fullfile(options.subj.subjDir,options.prefs.dti))
-            % Create FA from DWI and apply the B0->T1 transform to FA.
-            % This must run AFTER ea_coregpreopmr so the B0->T1 transform
-            % file is guaranteed to exist.
-            try
-                options = ea_ensure_fa_and_fa2anat(options);
-            catch MEfa
-                warning('Lead-Connectome: FA creation / FA->anat coregistration failed (%s). Proceeding.', MEfa.message);
+        % Ensure FA in anchor space is up to date for every DWI session
+        for ds = 1:numel(dwiSessions)
+            sesOpts = ea_setdwisession(options, dwiSessions{ds});
+            if isfile(fullfile(sesOpts.subj.subjDir, sesOpts.prefs.dti))
+                try
+                    ea_ensure_fa_and_fa2anat(sesOpts);
+                catch MEfa
+                    warning('Lead-Connectome: FA creation / FA->anat coregistration failed (%s): %s', dwiSessions{ds}, MEfa.message);
+                end
             end
         end
     end
@@ -404,20 +448,24 @@ if ~strcmp(options.patientname,'No Patient Selected') && ~isempty(options.patien
     end
 
     if options.checkreg
-        % Ensure B0/FA are injected into options even when coregistration was not rerun.
-        % Also when 'fa' points to a file that does not exist (e.g. an FA imported
-        % as anatomical image), so the DWI-derived FA (B0 transform) is used.
-        if ~isfield(options.subj.coreg.anat.preop, 'b0') || ~isfield(options.subj.coreg.anat.preop, 'fa') || ...
-                ~isfile(options.subj.coreg.anat.preop.fa)
+        hasScopedCheckreg = isfield(options, 'checkreganat') || ...
+            isfield(options, 'checkregdmri') || isfield(options, 'checkregfmri');
+        doCheckregAnat = ~hasScopedCheckreg || (isfield(options, 'checkreganat') && options.checkreganat);
+        doCheckregDmri = isfield(options, 'checkregdmri') && options.checkregdmri;
+        doCheckregFmri = isfield(options, 'checkregfmri') && options.checkregfmri;
+
+        % Refresh options when dMRI/fMRI checkreg is requested so all DWI/fMRI sessions are populated
+        if doCheckregDmri || doCheckregFmri
             options = ea_getptopts(options.subj.subjDir, options);
         end
 
         % Export checkreg figures
-        if isempty(ea_regexpdir([options.subj.coregDir, filesep, 'checkreg'], '^(?!\.).*\.png$'))
+        if (doCheckregAnat || doCheckregDmri || doCheckregFmri) && ...
+                isempty(ea_regexpdir([options.subj.coregDir, filesep, 'checkreg'], '^(?!\.).*\.png$'))
             ea_gencheckregfigs(options, 'coreg');
         end
 
-        if isempty(ea_regexpdir([options.subj.normDir, filesep, 'checkreg'], '^(?!\.).*\.png$'))
+        if doCheckregAnat && isempty(ea_regexpdir([options.subj.normDir, filesep, 'checkreg'], '^(?!\.).*\.png$'))
             ea_gencheckregfigs(options, 'norm');
         end
 
@@ -427,7 +475,7 @@ if ~strcmp(options.patientname,'No Patient Selected') && ~isempty(options.patien
         e=evalin('base', 'checkregempty');
         evalin('base',' clear checkregempty');
 
-        if e && ~ea_reglocked(options, options.subj.brainshift.anat.scrf) ...
+        if doCheckregAnat && e && ~ea_reglocked(options, options.subj.brainshift.anat.scrf) ...
                 && isfile(options.subj.brainshift.transform.instore)
             ea_subcorticalrefine(options);
         end
