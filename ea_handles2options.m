@@ -230,6 +230,15 @@ catch
     options.reconmethod = '';
 end
 
+% Pass target/entrypoint from GUI to options (needed for TRAC/CORE)
+try
+    options.entrypointn = handles.targetpopup.Value;
+    options.entrypoint = handles.targetpopup.String{options.entrypointn};
+catch
+    options.entrypoint = 'STN, GPi or ViM';
+    options.entrypointn = 1;
+end
+
 if isfield(handles, 'SEEGCheckBox') && handles.SEEGCheckBox.Value
     options.seeg = 1;
 else
